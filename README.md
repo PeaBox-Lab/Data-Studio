@@ -334,6 +334,51 @@ From the API:
 | `POST` | `/api/v1/script` | Generate a reproducible Python or R script for the pipeline. |
 | `GET` / `PUT` | `/api/v1/datasets/{id}/format` | Read or replace conditional-formatting rules. |
 
+## ML experiments, plugins and scale (Phase 5)
+
+Phase 5 turns the workbench into an extensible platform. The first slices are in:
+
+- **Experiment contract.** `ExperimentSpec` is pure JSON: task (`regression` or
+  `classification`), target, optional feature list, deterministic split (seed +
+  test fraction) and trainer hyper-parameters. Specs validate before touching data and
+  live inside the project, so a run is reproducible from its record alone.
+- **Built-in trainers.** Numpy-only ridge linear regression and multinomial logistic
+  regression (softmax gradient descent). Features are mean-imputed and standardised;
+  categories are one-hot encoded with an `__other__` bucket. Registered trainers in
+  `data_studio.ml.models.MODEL_REGISTRY` override the built-ins per task.
+- **Leaderboard and registry.** Every run is saved under `experiments/<id>.json` with
+  metrics, coefficients, permutation importance and a reference data profile.
+  `data-studio experiments` ranks runs per task/metric (lower is better for `rmse` and
+  `mae`, higher for `r2`, `accuracy` and `f1_macro`).
+- **Explainability.** Permutation importance shuffles one encoded feature block at a
+  time on the held-out split and reports the metric change, largest first.
+- **Monitoring.** `data-studio experiment-monitor` compares fresh data with the saved
+  profile using PSI (stable &lt; 0.1, watch &lt; 0.25, drift above) and persists the report
+  next to the experiment.
+- **Plugin API.** Third-party packages advertise `data_studio.steps` or
+  `data_studio.analyses` entry points; a broken plugin is recorded in
+  `data-studio plugins`, never raised. Plugin definitions land in the same registries
+  the CLI, API and workspace already use.
+
+```powershell
+data-studio experiment-run .\examples\demo --name "amount model" --target amount --features region,units
+data-studio experiments .\examples\demo --task regression
+data-studio experiment-monitor .\examples\demo amount-model-1a2b3c4d
+data-studio plugins
+```
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/experiments` | Run summaries plus the ranked leaderboard. |
+| `POST` | `/api/v1/experiments` | Train/score/explain one spec and save the record. |
+| `GET` / `DELETE` | `/api/v1/experiments/{id}` | Show (with last monitor report) or delete a run. |
+| `POST` | `/api/v1/experiments/{id}/monitor` | PSI drift report against the saved profile. |
+| `GET` | `/api/v1/plugins` | Loaded plugins, errors and registered counts. |
+
+A 10M-row DuckDB aggregation benchmark completes in well under a second on a laptop,
+far inside the 30-second performance budget; the benchmark script is part of the
+Phase 5 baseline.
+
 ## Run the legacy prototype
 
 ```powershell

@@ -13,6 +13,7 @@ The goal is one local-first app that anyone can open without training: **import 
 | 0.5 | Done | **Reports** — Save analysis results as standalone HTML reports from the Analyze screen |
 | 0.6 | Done | **Workspace dashboards** — calendar & time intelligence (running total, YoY), drill-down + cross-filter, what-if parameters, scheduled dashboard refresh |
 | 0.7 | Done | **Phase 4** — formula bar (typed DSL, fill down, find/replace, TSV copy), Pivot view (rows/values/columns with per-value aggregations), conditional formatting (data bars, heatmap, highlight) persisted per dataset, desktop validation lists, Python/R code steps, and reproducible script export (Python or R) |
+| 0.8 | Done | **Phase 5 (first slices)** — ML experiment contract with leaderboard, permutation importance, PSI drift monitoring, plugin API for steps/analyses, and a 10M-row performance baseline |
 
 ## Phase 0.2 — Analyze (done)
 
@@ -97,6 +98,19 @@ Not exposed (requires a second dataset in project mode): join, union.
 - **Conditional formatting** per dataset, stored in the project (`formats/<dataset>.json`): data bars, heatmap and highlight (six operators, four colours); every grid freezes the header and first column. The desktop app gained **validation lists** (dropdown-only editing with rejected out-of-list values).
 - **Python / R code step** — trusted local script executes on the table mid-pipeline with declared input/output Parquet paths, timeout kill and captured stderr/stdout on failure.
 - **Script export** — `data-studio script .\project --format python|r [--output PATH]` writes a standalone reproducible pipeline (SQL steps verbatim with project-relative paths; code steps inlined).
+
+## Phase 0.8 - Phase 5: ML, scale and extension (first slices done)
+
+**Problem:** every phase so far ended at "a person can do this by hand". Phase 5 asks the next questions: can a model be trained, ranked, explained and watched without leaving the project? Can a third party add a step without forking the app? Does any of it hold at ten million rows?
+
+**What was built:**
+- **Experiment contract** (`ExperimentSpec`, JSON-only): task, target, features, deterministic split, metric and trainer hyper-parameters, validated before data is touched.
+- **Built-in trainers** (numpy-only): ridge linear regression and softmax logistic regression; numeric features mean-imputed and standardised, categories one-hot with an `__other__` bucket; `MODEL_REGISTRY` accepts plugin trainers per task.
+- **Leaderboard registry**: every run saved as `experiments/<id>.json` with metrics, coefficients, permutation importance and a reference profile; ranked per task/metric with the right sort direction.
+- **Explainability**: permutation importance over encoded feature blocks on the held-out split.
+- **Monitoring**: PSI drift report (stable/watch/drift) against the saved profile, persisted beside the experiment.
+- **Plugin API**: `data_studio.steps` / `data_studio.analyses` entry points, with broken plugins recorded instead of raised.
+- **Performance baseline**: 10M-row DuckDB aggregation in ~0.2s against a 30s budget.
 
 ## Later (optional)
 

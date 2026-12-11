@@ -61,10 +61,13 @@ Dashboards worth knowing about:
 
 Terminal equivalents live under `data-studio` (see `README.md`): `model-derive`,
 `model-set`, `date-table`, `dashboard-save`, `dashboard-render`, `dashboard-report`,
-`script`, `pivot` (via the API), `refresh --due`.
+`script`, `pivot` (via the API), `refresh --due`, `experiment-run`, `experiments`,
+`experiment-show`, `experiment-monitor`, `experiment-remove`, `plugins`.
 
 Handy new spots in the workspace:
 
 - **Prepare → Formula bar** for typed expressions (`round(amount * 1.2, 2)`) with live checks, plus fill down, find &amp; replace, rename, cast, drop and copy-as-TSV.
-- **Pivot** (new screen) for quick cross-tabs with per-value aggregations — including a one-click "Add to pipeline".
+- **Pivot** (new screen) for quick cross-tabs with per-value aggregations - including a one-click "Add to pipeline".
 - **Data → Preview → Conditional formatting** to colour cells once and forget: data bars, heatmap or highlight rules saved in the project. The desktop app adds **Lists…** to restrict a column to allowed values.
+- **Experiments** (new screen) to train a regression/classification model on the cleaned data, rank runs on the leaderboard and monitor drift against the saved profile. Runs live in the project under `experiments/`.
+- **Plugins** installed as Python packages appear automatically in `data-studio plugins` and extend the step/analysis catalogs.

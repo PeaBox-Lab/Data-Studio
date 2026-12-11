@@ -28,7 +28,10 @@ from ..dashboard import (
 from ..engine.duckdb_engine import EngineError
 from ..io.sniff import CsvOptions
 from ..kernel.table import TableData
+from ..ml import ExperimentSpec, ExperimentStore, monitor_experiment, run_experiment
+from ..ml.spec import TASK_TYPES
 from ..pipeline import PipelineRunError, make_step
+from ..plugins import load_plugins
 from ..project.manifest import (
     MANIFEST_FILENAME,
     init_project,
@@ -156,6 +159,26 @@ def _csv_list(value: str | None) -> tuple[str, ...]:
 
 def _open(args: argparse.Namespace) -> Project:
     return Project.open(Path(args.project), verify=getattr(args, "verify", False))
+
+
+def _cmd_plugins(args: argparse.Namespace) -> int:
+    manager = load_plugins()
+    catalog = manager.catalog()
+    if args.json:
+        _print_json(catalog)
+        return 0
+    print(f"Plugin groups: {', '.join(catalog['groups'])}")
+    if not catalog["plugins"]:
+        print("No installed plugins.")
+    else:
+        for info in catalog["plugins"]:
+            status = "loaded" if info["loaded"] else f"ERROR: {info['error']}"
+            print(f"  {info['kind']:<8} {info['name']:<24} {status}")
+    print(
+        f"\n{catalog['registered']['steps']} step(s), "
+        f"{catalog['registered']['analyses']} analysis operation(s) registered."
+    )
+    return 0
 
 
 def _cmd_doctor(_: argparse.Namespace) -> int:
@@ -1209,6 +1232,131 @@ def _cmd_dashboard_report(args: argparse.Namespace) -> int:
         return _fail(exc)
 
 
+def _experiment_spec(args: argparse.Namespace) -> ExperimentSpec:
+    return ExperimentSpec(
+        name=args.name,
+        target=args.target,
+        task=args.task,
+        features=_csv_list(args.features),
+        dataset=args.dataset,
+        use_pipeline=not args.raw,
+        test_fraction=args.test_fraction,
+        seed=args.seed,
+        metric=args.metric,
+        ridge=args.ridge,
+        l2=args.l2,
+        learning_rate=args.learning_rate,
+        iterations=args.iterations,
+        max_categories=args.max_categories,
+    )
+
+
+def _cmd_experiment_run(args: argparse.Namespace) -> int:
+    try:
+        spec = _experiment_spec(args)
+        with _open(args) as project:
+            record = run_experiment(project, spec, repeats=args.repeats)
+            if args.json:
+                _print_json(record.to_dict())
+                return 0
+            print(f"Experiment {record.id}")
+            print(f"  task        {record.task} (target {record.spec.target!r})")
+            print(f"  rows        {record.train_rows} train / {record.test_rows} test")
+            for name, value in sorted(record.metrics.items()):
+                print(f"  {name:<11} {value:.6f}")
+            if record.importance:
+                print("  importance")
+                for item in record.importance[:5]:
+                    print(f"    {item['feature']:<20} {item['importance']:+.6f}")
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_experiments(args: argparse.Namespace) -> int:
+    try:
+        with _open(args) as project:
+            store = ExperimentStore(project)
+            board = store.leaderboard(task=args.task, metric=args.metric, limit=args.limit)
+            payload = {
+                "experiments": store.summaries(),
+                "leaderboard": board,
+                "errors": store.last_errors,
+            }
+            if args.json:
+                _print_json(payload)
+                return 0
+            if not board:
+                print("No experiments yet. Run: data-studio experiment-run ...")
+                return 0
+            print(f"Leaderboard ({board[0]['task']}, {board[0]['metric']}):")
+            for row in board:
+                print(f"  {row['rank']:>2}. {row['score']:.6f}  {row['id']}")
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_experiment_show(args: argparse.Namespace) -> int:
+    try:
+        with _open(args) as project:
+            store = ExperimentStore(project)
+            record = store.get(args.experiment_id)
+            payload = record.to_dict()
+            payload["monitor"] = store.load_monitor(record.id)
+            if args.json:
+                _print_json(payload)
+                return 0
+            print(f"Experiment {record.id}: {record.name}")
+            for name, value in sorted(record.metrics.items()):
+                print(f"  {name:<11} {value:.6f}")
+            print(f"  fingerprint {record.fingerprint}")
+            print(f"  created     {record.created_at}")
+            if payload["monitor"]:
+                monitor = payload["monitor"]
+                print(
+                    f"  monitor     {monitor['status']} "
+                    f"(psi {monitor['score']:.4f})"
+                )
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_experiment_remove(args: argparse.Namespace) -> int:
+    try:
+        with _open(args) as project:
+            ExperimentStore(project).remove(args.experiment_id)
+        print(f"Removed experiment {args.experiment_id}.")
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_experiment_monitor(args: argparse.Namespace) -> int:
+    try:
+        with _open(args) as project:
+            report = monitor_experiment(
+                project,
+                args.experiment_id,
+                dataset=args.dataset,
+                use_pipeline=False if args.raw else None,
+            )
+            if args.json:
+                _print_json(report)
+                return 0
+            print(
+                f"Monitoring {report['experiment']}: {report['status']} "
+                f"(psi {report['score']:.4f})"
+            )
+            for column in report["columns"]:
+                psi = "n/a" if column["psi"] is None else f"{column['psi']:.4f}"
+                print(f"  {column['name']:<20} {column['status']:<8} {psi}")
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -1236,6 +1384,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = subparsers.add_parser("doctor", help="Check the environment.")
     doctor.set_defaults(handler=_cmd_doctor)
+
+    plugins = subparsers.add_parser("plugins", help="List loaded step/analysis plugins.")
+    plugins.add_argument("--json", action="store_true", help="Emit JSON.")
+    plugins.set_defaults(handler=_cmd_plugins)
 
     init = subparsers.add_parser("init", help="Create an empty project.")
     init.add_argument("path", help="Directory for the new project.")
@@ -1708,6 +1860,82 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard_report.add_argument("--json", action="store_true", help="Emit JSON.")
     dashboard_report.set_defaults(handler=_cmd_dashboard_report)
 
+    experiment_run = subparsers.add_parser(
+        "experiment-run", help="Train and score a regression/classification experiment."
+    )
+    experiment_run.add_argument("project", help="Project directory.")
+    experiment_run.add_argument("--name", required=True, help="Experiment name.")
+    experiment_run.add_argument("--target", required=True, help="Target column.")
+    experiment_run.add_argument(
+        "--task", choices=TASK_TYPES, default="regression", help="Learning task."
+    )
+    experiment_run.add_argument(
+        "--features",
+        help="Comma-separated feature columns (default: every other column).",
+    )
+    experiment_run.add_argument("--dataset", help="Dataset id (default: active dataset).")
+    experiment_run.add_argument(
+        "--raw",
+        action="store_true",
+        help="Train on the stored dataset instead of the pipeline output.",
+    )
+    experiment_run.add_argument(
+        "--test-fraction", type=float, default=0.25, help="Held-out share."
+    )
+    experiment_run.add_argument("--seed", type=int, default=42, help="Split seed.")
+    experiment_run.add_argument(
+        "--metric",
+        choices=("rmse", "mae", "r2", "accuracy", "f1_macro"),
+        help="Primary metric (default: rmse / accuracy).",
+    )
+    experiment_run.add_argument("--ridge", type=float, default=1e-3)
+    experiment_run.add_argument("--l2", type=float, default=1e-3)
+    experiment_run.add_argument("--learning-rate", type=float, default=0.5)
+    experiment_run.add_argument("--iterations", type=int, default=400)
+    experiment_run.add_argument("--max-categories", type=int, default=20)
+    experiment_run.add_argument(
+        "--repeats", type=int, default=1, help="Permutation-importance repeats."
+    )
+    experiment_run.add_argument("--json", action="store_true", help="Emit JSON.")
+    experiment_run.set_defaults(handler=_cmd_experiment_run)
+
+    experiments = subparsers.add_parser(
+        "experiments", help="List experiments and the leaderboard."
+    )
+    experiments.add_argument("project", help="Project directory.")
+    experiments.add_argument("--task", choices=TASK_TYPES, help="Filter by task.")
+    experiments.add_argument("--metric", help="Filter by metric.")
+    experiments.add_argument("--limit", type=int, help="Keep the best N.")
+    experiments.add_argument("--json", action="store_true", help="Emit JSON.")
+    experiments.set_defaults(handler=_cmd_experiments)
+
+    experiment_show = subparsers.add_parser(
+        "experiment-show", help="Show one experiment record."
+    )
+    experiment_show.add_argument("project", help="Project directory.")
+    experiment_show.add_argument("experiment_id", help="Experiment id.")
+    experiment_show.add_argument("--json", action="store_true", help="Emit JSON.")
+    experiment_show.set_defaults(handler=_cmd_experiment_show)
+
+    experiment_remove = subparsers.add_parser(
+        "experiment-remove", help="Delete an experiment record."
+    )
+    experiment_remove.add_argument("project", help="Project directory.")
+    experiment_remove.add_argument("experiment_id", help="Experiment id.")
+    experiment_remove.set_defaults(handler=_cmd_experiment_remove)
+
+    experiment_monitor = subparsers.add_parser(
+        "experiment-monitor", help="Compare current data with an experiment's profile."
+    )
+    experiment_monitor.add_argument("project", help="Project directory.")
+    experiment_monitor.add_argument("experiment_id", help="Experiment id.")
+    experiment_monitor.add_argument("--dataset", help="Dataset id to profile.")
+    experiment_monitor.add_argument(
+        "--raw", action="store_true", help="Profile the stored dataset."
+    )
+    experiment_monitor.add_argument("--json", action="store_true", help="Emit JSON.")
+    experiment_monitor.set_defaults(handler=_cmd_experiment_monitor)
+
     serve = subparsers.add_parser("serve", help="Run the local web application.")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
@@ -1724,6 +1952,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             stream.reconfigure(errors="replace")  # consoles may be cp1252
     parser = build_parser()
     args = parser.parse_args(argv)
+    with contextlib.suppress(Exception):  # a broken plugin must not break the CLI
+        load_plugins()
     return int(args.handler(args))
 
 

@@ -63,9 +63,10 @@ def derived_model(client: TestClient) -> dict:
 
 def test_meta_announces_phase_three(client: TestClient) -> None:
     meta = client.get("/api/v1/meta").json()
-    assert meta["phase"] == 3
+    assert meta["phase"] == 5
     assert meta["capabilities"]["semantic_model"] is True
     assert meta["capabilities"]["dashboards"] is True
+    assert meta["capabilities"]["experiments"] is True
 
 
 def test_model_endpoint_without_model(client: TestClient, tmp_path: Path) -> None:

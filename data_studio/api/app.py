@@ -45,9 +45,17 @@ from ..engine.duckdb_engine import EngineError
 from ..formats import FormatError, FormatRule, load_formats, save_formats
 from ..kernel.chart_render import DEFAULT_HEIGHT, DEFAULT_WIDTH, render_chart
 from ..kernel.spec import ChartSpec
+from ..ml import (
+    METRICS,
+    ExperimentSpec,
+    ExperimentStore,
+    monitor_experiment,
+    run_experiment,
+)
 from ..pipeline import Pipeline, PipelineRunError, make_step
 from ..pipeline.runner import PipelineRunner
 from ..pivot import PivotQuery, pivot_query
+from ..plugins import default_plugin_manager, load_plugins
 from ..project.manifest import safe_project_path
 from ..project.store import Project, ProjectError
 from ..reporting import write_html_report
@@ -114,6 +122,10 @@ def create_app(
     state = manager or ProjectManager(_initial_root(project_root))
     app.state.project_manager = state
     app.state.pipeline_runner = PipelineRunner(DEFAULT_REGISTRY)
+    try:
+        app.state.plugins = load_plugins()
+    except Exception:  # plugin discovery must never block startup
+        app.state.plugins = default_plugin_manager()
 
     # -- error handling ----------------------------------------------------
 
@@ -249,7 +261,7 @@ def create_app(
             "version": __version__,
             "api_version": API_VERSION,
             "project_format_version": PROJECT_FORMAT_VERSION,
-            "phase": 3,
+            "phase": 5,
             "capabilities": {
                 "projects": True,
                 "datasets": True,
@@ -258,10 +270,17 @@ def create_app(
                 "analyses": True,
                 "semantic_model": True,
                 "dashboards": True,
+                "experiments": True,
+                "plugins": True,
             },
             "operations": len(DEFAULT_REGISTRY),
             "analysis_operations": len(DEFAULT_ANALYSIS_REGISTRY),
         }
+
+    @app.get("/api/v1/plugins", tags=["system"])
+    def plugins() -> dict[str, Any]:
+        manager = getattr(app.state, "plugins", None) or default_plugin_manager()
+        return manager.catalog()
 
     # -- project lifecycle -------------------------------------------------
 
@@ -367,6 +386,68 @@ def create_app(
         except FormatError as exc:
             raise ValueError(str(exc)) from exc
         return {"rules": [rule.to_dict() for rule in rules]}
+
+    # -- experiments -------------------------------------------------------
+
+    def experiment_store() -> ExperimentStore:
+        return ExperimentStore(project())
+
+    @app.get("/api/v1/experiments", tags=["experiments"])
+    def list_experiments(
+        task: str | None = None,
+        metric: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        store = experiment_store()
+        return {
+            "experiments": store.summaries(),
+            "leaderboard": store.leaderboard(task=task, metric=metric, limit=limit),
+            "errors": store.last_errors,
+            "metrics": {name: list(values) for name, values in METRICS.items()},
+        }
+
+    @app.post("/api/v1/experiments", status_code=201, tags=["experiments"])
+    def create_experiment(payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("An experiment request object is required.")
+        raw_spec = payload.get("spec")
+        if raw_spec is None:
+            raw_spec = {key: value for key, value in payload.items() if key != "repeats"}
+        if not isinstance(raw_spec, dict):
+            raise ValueError("Experiment 'spec' must be an object.")
+        spec = ExperimentSpec.from_dict(raw_spec)
+        repeats = payload.get("repeats", 1)
+        if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 1:
+            raise ValueError("Experiment 'repeats' must be a positive integer.")
+        return run_experiment(project(), spec, repeats=repeats).to_dict()
+
+    @app.get("/api/v1/experiments/{experiment_id}", tags=["experiments"])
+    def get_experiment(experiment_id: str) -> dict[str, Any]:
+        store = experiment_store()
+        record = store.get(experiment_id)
+        payload = record.to_dict()
+        payload["monitor"] = store.load_monitor(experiment_id)
+        return payload
+
+    @app.delete("/api/v1/experiments/{experiment_id}", tags=["experiments"])
+    def remove_experiment(experiment_id: str) -> dict[str, str]:
+        experiment_store().remove(experiment_id)
+        return {"removed": experiment_id}
+
+    @app.post("/api/v1/experiments/{experiment_id}/monitor", tags=["experiments"])
+    def monitor(experiment_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        request = payload or {}
+        if not isinstance(request, dict):
+            raise ValueError("A monitoring request must be an object.")
+        dataset = request.get("dataset")
+        if dataset is not None and not isinstance(dataset, str):
+            raise ValueError("Monitoring 'dataset' must be a string or null.")
+        use_pipeline = request.get("use_pipeline")
+        if use_pipeline is not None and not isinstance(use_pipeline, bool):
+            raise ValueError("Monitoring 'use_pipeline' must be true or false.")
+        return monitor_experiment(
+            project(), experiment_id, dataset=dataset, use_pipeline=use_pipeline
+        )
 
     # -- steps and pipeline ------------------------------------------------
 

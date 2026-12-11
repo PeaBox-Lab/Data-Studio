@@ -28,7 +28,7 @@ def test_meta_describes_phase_three_capabilities() -> None:
     assert payload["version"] == __version__
     assert payload["api_version"] == API_VERSION
     assert payload["project_format_version"] == PROJECT_FORMAT_VERSION
-    assert payload["phase"] == 3
+    assert payload["phase"] == 5
     assert payload["capabilities"]["projects"] is True
     assert payload["capabilities"]["datasets"] is True
     assert payload["capabilities"]["pipelines"] is True

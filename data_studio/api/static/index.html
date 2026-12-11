@@ -566,6 +566,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 5h18M3 12h18M3 19h12"/><path d="M15 15l6 6M21 15l-6 6"/></svg>
         <span>Pivot</span>
       </button>
+      <button class="nav-item" data-view="experiments" data-tip="Train, rank and monitor ML experiments">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19h16"/><path d="M7 16V9"/><path d="M12 16V5"/><path d="M17 16v-4"/></svg>
+        <span>Experiments</span>
+      </button>
       <button class="nav-item" data-view="dashboards" data-tip="Live dashboards built from the semantic model, with slicers">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>
         <span>Dashboards</span>
@@ -885,6 +889,43 @@
               <span class="pill gray" id="pivotRowCount">—</span>
             </div>
             <div class="card-body" id="pivotResult"><p class="empty">Configure the pivot and choose Preview pivot.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Experiments ----------------------------------------------------->
+      <section data-panel="experiments" id="panel-experiments" hidden>
+        <div class="panel-grid">
+          <div class="card">
+            <div class="card-head">
+              <div><span class="eyebrow">Train</span><h2>ML experiment</h2></div>
+              <span class="pill gray" id="experimentPill">No runs yet</span>
+            </div>
+            <div class="card-body">
+              <p class="hint">Fit a regression or classification model on the cleaned data, rank it on the leaderboard and keep its profile for drift monitoring. Everything is saved in the project under <code>experiments/</code>.</p>
+              <label class="field"><span>Name</span><input id="experimentName" value="first experiment"></label>
+              <label class="field"><span>Task</span>
+                <select id="experimentTask">
+                  <option value="regression">Regression</option>
+                  <option value="classification">Classification</option>
+                </select>
+              </label>
+              <label class="field"><span>Target column</span><select id="experimentTarget" aria-label="Target column"></select></label>
+              <label class="field"><span>Features (comma-separated, blank = all other columns)</span><input id="experimentFeatures" placeholder="region, units"></label>
+              <label class="check compact"><input type="checkbox" id="experimentUsePipeline" checked> Use the cleaned pipeline output</label>
+              <div class="actions">
+                <button class="btn primary" id="runExperiment" type="button" disabled>Run experiment</button>
+                <button class="btn" id="refreshExperiments" type="button">Refresh</button>
+              </div>
+              <p class="status" id="experimentStatus"></p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div><span class="eyebrow">Leaderboard</span><h2>Ranked runs</h2></div>
+              <span class="pill gray" id="experimentCount">0</span>
+            </div>
+            <div class="card-body" id="experimentResults"><p class="empty">No experiments yet.</p></div>
           </div>
         </div>
       </section>
@@ -1226,7 +1267,8 @@ const VIEW_META = {
   overview: ["Overview", "Workspace summary and next actions."],
   data: ["Data", "Import sources, inspect schemas and preview rows."],
   prepare: ["Prepare", "Build and run a validated cleaning pipeline."],
-  pivot: ["Pivot", "Rows, values and pivot columns — multiple aggregations per value."],
+  pivot: ["Pivot", "Rows, values and pivot columns - multiple aggregations per value."],
+  experiments: ["Experiments", "Train, rank and monitor ML experiments saved in the project."],
   analyze: ["Analyze", "Descriptive, inferential, time-series and forecasting analyses."],
   dashboards: ["Dashboards", "Live tiles and slicers built on the semantic model."],
   saved: ["Saved", "Persisted analyses, freshness and scheduled refresh."],
@@ -1452,6 +1494,7 @@ function navigate(view) {
   if (view === "analyze") renderAnalysisResult();
   if (view === "dashboards") renderDashboards();
   if (view === "pivot") { refreshPivotFields(); refreshPivotValues(); }
+  if (view === "experiments") renderExperiments();
   if (view === "saved") renderSaved();
   if (view === "export") renderExportContext();
 }
@@ -4617,6 +4660,116 @@ async function submitDashboard(event) {
 }
 
 /* -- events -------------------------------------------------------------- */
+/* -- experiments ---------------------------------------------------------- */
+function refreshExperimentTargets() {
+  const target = document.getElementById("experimentTarget");
+  const run = document.getElementById("runExperiment");
+  if (!target || !run) return;
+  const schema = pivotSchema();
+  const previous = target.value;
+  target.replaceChildren(...schema.map((column) =>
+    el("option", { value: column.name, text: column.name })
+  ));
+  if (previous && schema.some((column) => column.name === previous)) target.value = previous;
+  run.disabled = !state.project || schema.length === 0;
+}
+
+async function renderExperiments() {
+  refreshExperimentTargets();
+  const results = document.getElementById("experimentResults");
+  if (!state.project) {
+    results.innerHTML = '<p class="empty">Open a project first.</p>';
+    return;
+  }
+  try {
+    const payload = await api("/api/v1/experiments");
+    const board = payload.leaderboard || [];
+    document.getElementById("experimentCount").textContent =
+      String((payload.experiments || []).length);
+    document.getElementById("experimentPill").textContent = board.length
+      ? `${board[0].task} \u00b7 ${board[0].metric}`
+      : "No runs yet";
+    if (!board.length) {
+      results.innerHTML = '<p class="empty">No experiments yet. Train one on the left.</p>';
+      return;
+    }
+    const table = el("table");
+    table.append(el("thead", {}, el("tr", {},
+      ...["#", "Score", "Metric", "Name", "Task", "Rows", ""].map((label) =>
+        el("th", { text: label }))
+    )));
+    const body = el("tbody");
+    for (const row of board) {
+      body.append(el("tr", {},
+        el("td", { text: String(row.rank) }),
+        el("td", { text: formatNumber(row.score) }),
+        el("td", { text: row.metric }),
+        el("td", { text: row.name }),
+        el("td", { text: row.task }),
+        el("td", { text: String(row.test_rows) }),
+        el("td", {}, el("button", {
+          class: "btn sm",
+          type: "button",
+          text: "Monitor",
+          onclick: () => monitorExperiment(row.id)
+        }))
+      ));
+    }
+    table.append(body);
+    const wrap = el("div", { class: "table-wrap" });
+    wrap.append(table);
+    results.replaceChildren(wrap);
+  } catch (error) {
+    results.replaceChildren(el("p", { class: "empty", text: error.message }));
+  }
+}
+
+async function runExperiment() {
+  const spec = {
+    name: document.getElementById("experimentName").value.trim(),
+    task: document.getElementById("experimentTask").value,
+    target: document.getElementById("experimentTarget").value,
+    features: document.getElementById("experimentFeatures").value
+      .split(",").map((item) => item.trim()).filter(Boolean),
+    use_pipeline: document.getElementById("experimentUsePipeline").checked
+  };
+  const record = await task(
+    () => api("/api/v1/experiments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(spec)
+    }),
+    "experimentStatus",
+    "Experiment saved."
+  );
+  if (record) {
+    await renderExperiments();
+    const scores = Object.entries(record.metrics)
+      .map(([name, value]) => `${name} ${formatNumber(value)}`).join(", ");
+    toast(`Experiment ${record.id}: ${scores}.`);
+  }
+}
+
+async function monitorExperiment(experimentId) {
+  const report = await task(
+    () => api(`/api/v1/experiments/${encodeURIComponent(experimentId)}/monitor`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({})
+    }),
+    "experimentStatus",
+    "Monitoring saved."
+  );
+  if (report) {
+    document.getElementById("experimentPill").textContent =
+      `monitor: ${report.status} (${formatNumber(report.score)})`;
+    toast(
+      `Drift: ${report.status} (PSI ${formatNumber(report.score)})`,
+      report.status === "drift" ? "error" : "info"
+    );
+  }
+}
+
 function bindEvents() {
   document.querySelectorAll(".nav-item").forEach((button) => {
     button.addEventListener("click", () => navigate(button.dataset.view));
@@ -4804,6 +4957,9 @@ function bindEvents() {
   document.getElementById("copyPivotTsv").addEventListener("click", copyPivotTsv);
   document.getElementById("pivotToStep").addEventListener("click", pivotToStep);
   document.getElementById("pivotUsePipeline").addEventListener("change", () => { state.pivot = null; });
+
+  document.getElementById("runExperiment").addEventListener("click", runExperiment);
+  document.getElementById("refreshExperiments").addEventListener("click", renderExperiments);
 
   document.getElementById("newDashboard").addEventListener("click", () => openDashboardBuilder());
   document.getElementById("editDashboard").addEventListener("click", () => {
