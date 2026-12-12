@@ -102,6 +102,10 @@
   .nav-item.active { background: rgba(255, 255, 255, .12); color: #fff; box-shadow: inset 3px 0 0 #60a5fa; }
   .nav-item .nav-badge { margin-left: auto; font-size: 10.5px; background: rgba(255,255,255,.14); color: #dbe7f7; border-radius: 999px; padding: 1px 7px; }
   .nav-group { font-size: 10.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #7d94b8; padding: 12px 11px 4px; }
+  .subtab-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .subtab-bar button { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 7px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .subtab-bar button:hover { color: var(--ink); border-color: var(--muted-2); }
+  .subtab-bar button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
   .nav-group:first-child { padding-top: 2px; }
   .toast { display: flex; gap: 8px; align-items: flex-start; }
   .toast .toast-msg { flex: 1; }
@@ -581,27 +585,15 @@
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
         <span>Analyze</span>
       </button>
-      <button class="nav-item" data-view="pivot" data-tip="Pivot tables with rows, values and pivot columns">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 5h18M3 12h18M3 19h12"/><path d="M15 15l6 6M21 15l-6 6"/></svg>
-        <span>Pivot</span>
-      </button>
-      <button class="nav-item" data-view="experiments" data-tip="Train, rank and monitor ML experiments">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19h16"/><path d="M7 16V9"/><path d="M12 16V5"/><path d="M17 16v-4"/></svg>
-        <span>Experiments</span>
-      </button>
       <button class="nav-item" data-view="dashboards" data-tip="Live dashboards built from the semantic model, with slicers">
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>
         <span>Dashboards</span>
       </button>
       <div class="nav-group" aria-hidden="true">Share</div>
-      <button class="nav-item" data-view="saved" data-tip="Saved analyses, freshness status and scheduled refresh">
+      <button class="nav-item" data-view="library" data-tip="Saved analyses and data export">
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z"/></svg>
-        <span>Saved</span>
+        <span>Library</span>
         <span class="nav-badge" id="savedNavBadge" hidden>0</span>
-      </button>
-      <button class="nav-item" data-view="export" data-tip="Deliver cleaned data as Parquet, CSV, JSON or Excel">
-        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>
-        <span>Export</span>
       </button>
     </nav>
     <div class="sidebar-note">
@@ -838,6 +830,11 @@
       </section>
 
       <!-- Analyze --------------------------------------------------------->
+      <div class="subtab-bar" id="exploreTabs" role="tablist" aria-label="Explore" hidden>
+        <button type="button" role="tab" data-explore-tab="analyze" aria-selected="true">Analyses</button>
+        <button type="button" role="tab" data-explore-tab="pivot" aria-selected="false">Pivot</button>
+        <button type="button" role="tab" data-explore-tab="experiments" aria-selected="false">Experiments</button>
+      </div>
       <section data-panel="analyze" id="panel-analyze" hidden>
         <div class="panel-grid analyze-grid">
           <div class="card">
@@ -1031,6 +1028,10 @@
       </section>
 
       <!-- Saved ----------------------------------------------------------->
+      <div class="subtab-bar" id="libraryTabs" role="tablist" aria-label="Library" hidden>
+        <button type="button" role="tab" data-library-tab="saved" aria-selected="true">Saved analyses</button>
+        <button type="button" role="tab" data-library-tab="export" aria-selected="false">Export data</button>
+      </div>
       <section data-panel="saved" id="panel-saved" hidden>
         <div class="card">
           <div class="card-head">
@@ -1298,7 +1299,8 @@ const VIEW_META = {
   analyze: ["Analyze", "Descriptive, inferential, time-series and forecasting analyses."],
   dashboards: ["Dashboards", "Live tiles and slicers built on the semantic model."],
   saved: ["Saved", "Persisted analyses, freshness and scheduled refresh."],
-  export: ["Export", "Deliver cleaned data in a shareable format."]
+  export: ["Export", "Deliver cleaned data in a shareable format."],
+  library: ["Library", "Saved analyses and data export."]
 };
 
 const CATEGORY_HELP = {
@@ -1560,27 +1562,57 @@ function closeDialog(id) {
 }
 
 /* -- navigation ---------------------------------------------------------- */
+const EXPLORE_VIEWS = { analyze: "analyze", pivot: "pivot", experiments: "experiments" };
+const LIBRARY_VIEWS = { saved: "saved", export: "export", library: "saved" };
+
 function navigate(view) {
-  const [title, subtitle] = VIEW_META[view] || VIEW_META.overview;
-  state.view = view;
+  let panelView = view;
+  let navView = view;
+  let exploreTab = null;
+  let libraryTab = null;
+  if (EXPLORE_VIEWS[view]) {
+    panelView = EXPLORE_VIEWS[view];
+    navView = "analyze";
+    exploreTab = view;
+  } else if (LIBRARY_VIEWS[view]) {
+    panelView = LIBRARY_VIEWS[view];
+    navView = "library";
+    libraryTab = panelView;
+  }
+  const [title, subtitle] = VIEW_META[panelView] || VIEW_META.overview;
+  state.view = panelView;
   document.querySelectorAll(".nav-item").forEach((button) => {
-    button.classList.toggle("active", button.dataset.view === view);
-    if (button.dataset.view === view) button.setAttribute("aria-current", "page");
+    button.classList.toggle("active", button.dataset.view === navView);
+    if (button.dataset.view === navView) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   document.querySelectorAll("[data-panel]").forEach((panel) => {
-    panel.hidden = panel.dataset.panel !== view;
+    panel.hidden = panel.dataset.panel !== panelView;
   });
+  const exploreBar = document.getElementById("exploreTabs");
+  if (exploreBar) {
+    exploreBar.hidden = !exploreTab;
+    exploreBar.querySelectorAll("[data-explore-tab]").forEach((button) => {
+      button.setAttribute("aria-selected", button.dataset.exploreTab === exploreTab ? "true" : "false");
+    });
+  }
+  const libraryBar = document.getElementById("libraryTabs");
+  if (libraryBar) {
+    libraryBar.hidden = !libraryTab;
+    libraryBar.querySelectorAll("[data-library-tab]").forEach((button) => {
+      button.setAttribute("aria-selected", button.dataset.libraryTab === libraryTab ? "true" : "false");
+    });
+  }
   document.getElementById("viewTitle").textContent = title;
   document.getElementById("viewSubtitle").textContent = subtitle;
-  if (view === "data") renderData();
-  if (view === "prepare") renderPipeline();
-  if (view === "analyze") renderAnalysisResult();
-  if (view === "dashboards") renderDashboards();
-  if (view === "pivot") { refreshPivotFields(); refreshPivotValues(); }
-  if (view === "experiments") renderExperiments();
-  if (view === "saved") renderSaved();
-  if (view === "export") renderExportContext();
+  if (panelView === "data") renderData();
+  if (panelView === "prepare") renderPipeline();
+  if (panelView === "analyze") renderAnalysisResult();
+  if (panelView === "dashboards") renderDashboards();
+  if (panelView === "pivot") { refreshPivotFields(); refreshPivotValues(); }
+  if (panelView === "experiments") renderExperiments();
+  if (panelView === "saved") renderSaved();
+  if (panelView === "export") renderExportContext();
 }
 
 /* -- project ------------------------------------------------------------- */
@@ -4860,6 +4892,12 @@ async function downloadExperimentCard(experimentId) {
 function bindEvents() {
   document.querySelectorAll(".nav-item").forEach((button) => {
     button.addEventListener("click", () => navigate(button.dataset.view));
+  });
+  document.querySelectorAll("[data-explore-tab]").forEach((button) => {
+    button.addEventListener("click", () => navigate(button.dataset.exploreTab));
+  });
+  document.querySelectorAll("[data-library-tab]").forEach((button) => {
+    button.addEventListener("click", () => navigate(button.dataset.libraryTab));
   });
   document.querySelectorAll("[data-goto]").forEach((button) => {
     button.addEventListener("click", () => navigate(button.dataset.goto));
