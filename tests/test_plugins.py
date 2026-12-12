@@ -1,9 +1,10 @@
-"""Tests for the plugin API (entry-point discovery for steps and analyses)."""
+"""Tests for the plugin API (entry-point discovery for every extension point)."""
 
 from __future__ import annotations
 
 import importlib
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,10 +13,22 @@ from fastapi.testclient import TestClient
 from data_studio.analysis import build_registry as build_analysis_registry
 from data_studio.analysis.registry import AnalysisDefinition
 from data_studio.api.app import create_app
-from data_studio.engine.duckdb_engine import DuckDBTable
+from data_studio.engine.duckdb_engine import DuckDBEngine, DuckDBTable
+from data_studio.io.readers import (
+    SourceReader,
+    describe_source,
+    read_source,
+)
+from data_studio.io.writers import DataWriter, write_table
+from data_studio.kernel.chart_render import ChartRenderer, ChartRenderError, render_chart
+from data_studio.kernel.spec import ChartSpec
 from data_studio.plugins import (
     ANALYSIS_GROUP,
+    CHART_GROUP,
+    PLUGIN_GROUPS,
+    SOURCE_GROUP,
     STEP_GROUP,
+    TARGET_GROUP,
     PluginInfo,
     PluginManager,
     load_plugins,
@@ -70,6 +83,9 @@ def manager() -> PluginManager:
     return PluginManager(
         step_registry=build_registry(),
         analysis_registry=build_analysis_registry(),
+        source_registry={},
+        target_registry={},
+        chart_registry={},
     )
 
 
@@ -136,7 +152,7 @@ def test_duplicate_definition_name_is_recorded(manager: PluginManager) -> None:
 
 def test_plugin_info_validates_input() -> None:
     with pytest.raises(ValueError, match="kind"):
-        PluginInfo("x", "chart", "src")
+        PluginInfo("x", "widget", "src")
     with pytest.raises(ValueError, match="name"):
         PluginInfo(" ", "step", "src")
 
@@ -158,7 +174,7 @@ def test_cli_plugins_command(
 ) -> None:
     assert cli_main.main(["plugins", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["groups"] == [STEP_GROUP, ANALYSIS_GROUP]
+    assert payload["groups"] == list(PLUGIN_GROUPS)
     assert "plugins" in payload and "registered" in payload
 
 
@@ -167,6 +183,107 @@ def test_api_plugins_endpoint() -> None:
     response = client.get("/api/v1/plugins")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["groups"] == [STEP_GROUP, ANALYSIS_GROUP]
+    assert payload["groups"] == list(PLUGIN_GROUPS)
     assert payload["registered"]["steps"] >= 25
     assert payload["registered"]["analyses"] >= 5
+    assert set(payload["registered"]) == {
+        "steps",
+        "analyses",
+        "sources",
+        "targets",
+        "charts",
+    }
+
+
+def test_source_plugin_reads_and_describes(
+    manager: PluginManager,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("data_studio.io.readers.SOURCE_READERS", manager.source_registry)
+
+    def read_pipe(engine: DuckDBEngine, path: Path, name: str) -> DuckDBTable:
+        return engine.from_csv(path, name=name, header=True, delimiter="|")
+
+    reader = SourceReader(name="pipe", suffixes=(".pipe",), read=read_pipe)
+    manager.load([FakeEntryPoint("pipe", SOURCE_GROUP, reader)])
+    assert manager.source_registry["pipe"] is reader
+
+    source = tmp_path / "table.pipe"
+    source.write_text("a|b\n1|2\n3|4\n", encoding="utf-8")
+    engine = DuckDBEngine()
+    try:
+        table = read_source(engine, source)
+        assert table.preview().rows == ((1, 2), (3, 4))
+        described = describe_source(source)
+        assert described["format"] == "pipe"
+        assert described["plugin"] is True
+    finally:
+        engine.close()
+
+
+def test_target_plugin_writes(
+    manager: PluginManager,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    monkeypatch.setattr("data_studio.io.writers.WRITERS", manager.target_registry)
+
+    def write_log(engine: DuckDBEngine, table: DuckDBTable, path: Path) -> None:
+        del engine
+        path.write_text(
+            table.to_pandas().to_csv(index=False), encoding="utf-8", newline=""
+        )
+
+    writer = DataWriter(name="log", suffixes=(".log",), write=write_log)
+    manager.load([FakeEntryPoint("log", TARGET_GROUP, writer)])
+    engine = DuckDBEngine()
+    try:
+        table = engine.from_pandas(pd.DataFrame({"a": [1, 2]}), name="t")
+        destination = write_table(engine, table, tmp_path / "out.log")
+        assert destination.read_text(encoding="utf-8").splitlines() == ["a", "1", "2"]
+        with pytest.raises(FileExistsError):
+            write_table(engine, table, destination, overwrite=False)
+    finally:
+        engine.close()
+
+
+def test_chart_plugin_renders(
+    manager: PluginManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "data_studio.kernel.chart_render.CHART_RENDERERS", manager.chart_registry
+    )
+
+    def render_spark(chart: ChartSpec, *, width: int, height: int, theme: str) -> str:
+        del theme
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" '
+            f'height="{height}"><text>{chart.title}</text></svg>'
+        )
+
+    def render_broken(chart: ChartSpec, **_: Any) -> str:
+        del chart
+        return "not svg"
+
+    manager.load(
+        [
+            FakeEntryPoint("spark", CHART_GROUP, ChartRenderer("sparkline", render_spark)),
+            FakeEntryPoint("broken", CHART_GROUP, ChartRenderer("broken", render_broken)),
+        ]
+    )
+    svg = render_chart(
+        ChartSpec(chart_type="custom", title="Trend", options={"renderer": "sparkline"})
+    )
+    assert "<text>Trend</text>" in svg
+    with pytest.raises(ChartRenderError, match=r"options\.renderer"):
+        render_chart(ChartSpec(chart_type="custom", title="No renderer"))
+    with pytest.raises(ChartRenderError, match="did not return an SVG"):
+        render_chart(
+            ChartSpec(
+                chart_type="custom", title="Bad", options={"renderer": "broken"}
+            )
+        )

@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import html
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from .spec import ChartSpec, ChartType
@@ -60,6 +61,64 @@ DEFAULT_HEIGHT = 360
 
 class ChartRenderError(ValueError):
     """A chart could not be rendered from its specification."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChartRenderer:
+    """A plugin-provided chart mark.
+
+    ``render`` is called as ``render(chart, width=..., height=..., theme=...)`` and
+    must return a complete SVG string. Register it under the chart type it renders
+    (overriding a built-in) or under a name referenced by ``options["renderer"]``
+    with ``chart_type="custom"``.
+    """
+
+    name: str
+    render: Callable[..., str]
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        name = self.name.strip().casefold() if isinstance(self.name, str) else ""
+        if not name:
+            raise ChartRenderError("ChartRenderer name must not be empty.")
+        object.__setattr__(self, "name", name)
+        if not callable(self.render):
+            raise ChartRenderError(f"ChartRenderer {name!r} render must be callable.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "description": self.description}
+
+
+#: Plugin chart renderers, keyed by chart type or ``options["renderer"]`` name.
+CHART_RENDERERS: dict[str, ChartRenderer] = {}
+
+
+def register_chart_renderer(
+    renderer: ChartRenderer,
+    *,
+    registry: dict[str, ChartRenderer] | None = None,
+    replace: bool = False,
+) -> ChartRenderer:
+    """Register a chart renderer; duplicates are rejected unless ``replace``."""
+
+    if not isinstance(renderer, ChartRenderer):
+        raise TypeError("register_chart_renderer expects a ChartRenderer.")
+    target = CHART_RENDERERS if registry is None else registry
+    if renderer.name in target and not replace:
+        raise ChartRenderError(f"Chart renderer {renderer.name!r} is already registered.")
+    target[renderer.name] = renderer
+    return renderer
+
+
+def chart_renderer(chart: ChartSpec) -> ChartRenderer | None:
+    """Resolve a plugin renderer for a chart (explicit name, then chart type)."""
+
+    requested = chart.options.get("renderer")
+    if isinstance(requested, str):
+        renderer = CHART_RENDERERS.get(requested.strip().casefold())
+        if renderer is not None:
+            return renderer
+    return CHART_RENDERERS.get(chart.chart_type.value)
 
 
 # -- generic helpers -------------------------------------------------------
@@ -1054,6 +1113,18 @@ def render_chart(
     palette = THEMES.get(theme)
     if palette is None:
         raise ChartRenderError(f"Unknown chart theme {theme!r}.")
+    renderer = chart_renderer(chart)
+    if renderer is not None:
+        svg = renderer.render(chart, width=width, height=height, theme=theme)
+        if not isinstance(svg, str) or "<svg" not in svg:
+            raise ChartRenderError(
+                f"Chart renderer {renderer.name!r} did not return an SVG string."
+            )
+        return svg
+    if chart.chart_type is ChartType.CUSTOM:
+        raise ChartRenderError(
+            "A custom chart needs options.renderer naming a registered renderer."
+        )
     records = _records(chart)
     parts: list[str] = []
     _frame(parts, chart, palette, width, height)
@@ -1099,10 +1170,14 @@ def render_charts(
 
 
 __all__ = [
+    "CHART_RENDERERS",
     "DEFAULT_HEIGHT",
     "DEFAULT_WIDTH",
     "PALETTE",
     "ChartRenderError",
+    "ChartRenderer",
+    "chart_renderer",
+    "register_chart_renderer",
     "render_chart",
     "render_charts",
 ]

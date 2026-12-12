@@ -9,7 +9,10 @@ source. Persisting a dataset into a project is a separate, explicit step
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ..engine.duckdb_engine import DuckDBEngine, DuckDBTable
 from .sniff import (
@@ -19,6 +22,83 @@ from .sniff import (
     normalise_format,
     sniff_csv,
 )
+
+
+class SourceError(ValueError):
+    """A source reader or its registration was invalid."""
+
+
+@dataclass(frozen=True, slots=True)
+class SourceReader:
+    """A plugin-provided source format.
+
+    ``read`` receives the engine, the resolved file path and the logical dataset
+    name, and must return a lazy :class:`DuckDBTable`.
+    """
+
+    name: str
+    suffixes: tuple[str, ...]
+    read: Callable[[DuckDBEngine, Path, str], DuckDBTable]
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        name = self.name.strip().casefold() if isinstance(self.name, str) else ""
+        if not name:
+            raise SourceError("SourceReader name must not be empty.")
+        object.__setattr__(self, "name", name)
+        suffixes = tuple(
+            str(suffix).casefold() if str(suffix).startswith(".") else f".{str(suffix).casefold()}"
+            for suffix in self.suffixes
+        )
+        if not suffixes:
+            raise SourceError(f"SourceReader {name!r} needs at least one suffix.")
+        object.__setattr__(self, "suffixes", suffixes)
+        if not callable(self.read):
+            raise SourceError(f"SourceReader {name!r} read must be callable.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "suffixes": list(self.suffixes),
+            "description": self.description,
+        }
+
+
+#: Plugin source readers, keyed by format name.
+SOURCE_READERS: dict[str, SourceReader] = {}
+
+
+def register_source(
+    reader: SourceReader,
+    *,
+    registry: dict[str, SourceReader] | None = None,
+    replace: bool = False,
+) -> SourceReader:
+    """Register a source reader; duplicates are rejected unless ``replace``."""
+
+    if not isinstance(reader, SourceReader):
+        raise TypeError("register_source expects a SourceReader.")
+    target = SOURCE_READERS if registry is None else registry
+    if reader.name in target and not replace:
+        raise SourceError(f"Source reader {reader.name!r} is already registered.")
+    target[reader.name] = reader
+    return reader
+
+
+def source_reader(
+    value: str | SourceFormat | None, path: str | Path
+) -> SourceReader | None:
+    """Find a plugin reader by explicit format name or file suffix."""
+
+    if isinstance(value, str) and not isinstance(value, SourceFormat):
+        reader = SOURCE_READERS.get(value.strip().casefold())
+        if reader is not None:
+            return reader
+    suffix = Path(path).suffix.casefold()
+    for reader in SOURCE_READERS.values():
+        if suffix in reader.suffixes:
+            return reader
+    return None
 
 
 def excel_sheets(path: str | Path) -> list[str]:
@@ -74,8 +154,13 @@ def read_source(
     if not resolved.is_file():
         raise FileNotFoundError(f"Source file not found: {resolved}")
 
-    fmt = normalise_format(source_format, resolved)
     dataset_name = name or resolved.stem
+
+    reader = source_reader(source_format, resolved)
+    if reader is not None:
+        return reader.read(engine, resolved, dataset_name)
+
+    fmt = normalise_format(source_format, resolved)
 
     if fmt is SourceFormat.CSV:
         options = (
@@ -123,6 +208,15 @@ def describe_source(path: str | Path, *, sample_bytes: int = 64 * 1024) -> dict[
     resolved = Path(path).resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"Source file not found: {resolved}")
+    reader = source_reader(None, resolved)
+    if reader is not None:
+        return {
+            "path": str(resolved),
+            "name": resolved.name,
+            "format": reader.name,
+            "size_bytes": resolved.stat().st_size,
+            "plugin": True,
+        }
     fmt = detect_format(resolved)
     payload: dict[str, object] = {
         "path": str(resolved),
@@ -137,4 +231,13 @@ def describe_source(path: str | Path, *, sample_bytes: int = 64 * 1024) -> dict[
     return payload
 
 
-__all__ = ["describe_source", "excel_sheets", "read_source"]
+__all__ = [
+    "SOURCE_READERS",
+    "SourceError",
+    "SourceReader",
+    "describe_source",
+    "excel_sheets",
+    "read_source",
+    "register_source",
+    "source_reader",
+]

@@ -15,7 +15,7 @@ added SVG charts, self-contained HTML reports, saved analyses with fingerprint i
 scheduled refresh and report artifacts. Phase 3A added the semantic model, the safe measure
 DSL, live dashboards with shared slicers and dashboard HTML export. Phase 3B added tile
 sorting and top-N, table data bars/heatmaps, saved views (bookmarks) and print/PNG export. The
-suite stands at 664 tests plus the frozen v0.38 gate.
+suite stands at 667 tests plus the frozen v0.38 gate.
 
 ---
 
@@ -508,7 +508,7 @@ validation lists; the workspace owns conditional formatting and the formula bar)
 ### Phase 5 — ML, scale and extension (ongoing)
 
 - [x] ML experiment contract, leaderboard, explainability, registry and monitoring (reuse the good v0.38 ideas) — `ExperimentSpec` (JSON-only, validated), numpy trainers (ridge regression, softmax logistic regression), holdout or k-fold evaluation, `experiments/<id>.json` registry, per-task/metric leaderboard, permutation importance, ROC AUC/log loss, confusion matrices, Markdown model cards, PSI drift profiles (`experiment-monitor`), plus API/CLI/workspace surfaces.
-- [x] Plugin API for steps and analyses — `data_studio.steps` / `data_studio.analyses` entry points loaded into the existing registries; broken plugins are recorded in `data-studio plugins` and the API, never raised. Sources, charts and targets are still open.
+- [x] Plugin API for steps, analyses, sources, export targets and chart renderers — five `data_studio.*` entry-point groups loaded into the existing registries (`SourceReader`, `DataWriter`, `ChartRenderer` contracts); broken plugins are recorded in `data-studio plugins` and the API, never raised.
 - [x] Performance budget baseline (10M rows, <30s) — 10M-row DuckDB aggregation measured at ~0.2s; the benchmark lives with the Phase 5 work.
 - [x] API token authentication — `data-studio serve --token` or `DATA_STUDIO_API_TOKEN` guards `/api/*` (Bearer or `X-API-Token`); `/health` and the workspace stay open.
 - [x] Sharing and publishing — checksummed portable bundles (`publish`, `bundle-verify`, `bundle-import`, API endpoints) with path-safe extraction; bundles contain data and documents only.

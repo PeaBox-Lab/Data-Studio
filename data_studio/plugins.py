@@ -25,15 +25,46 @@ from typing import Any
 
 from .analysis import DEFAULT_ANALYSIS_REGISTRY
 from .analysis.registry import AnalysisDefinition, AnalysisRegistry
+from .io.readers import SOURCE_READERS, SourceReader, register_source
+from .io.writers import WRITERS, DataWriter, register_writer
+from .kernel.chart_render import CHART_RENDERERS, ChartRenderer, register_chart_renderer
 from .steps import DEFAULT_REGISTRY
 from .steps.registry import StepDefinition, StepRegistry
 
 STEP_GROUP = "data_studio.steps"
 ANALYSIS_GROUP = "data_studio.analyses"
-PLUGIN_GROUPS = (STEP_GROUP, ANALYSIS_GROUP)
+SOURCE_GROUP = "data_studio.sources"
+TARGET_GROUP = "data_studio.targets"
+CHART_GROUP = "data_studio.charts"
+PLUGIN_GROUPS = (
+    STEP_GROUP,
+    ANALYSIS_GROUP,
+    SOURCE_GROUP,
+    TARGET_GROUP,
+    CHART_GROUP,
+)
 
 KIND_STEP = "step"
 KIND_ANALYSIS = "analysis"
+KIND_SOURCE = "source"
+KIND_TARGET = "target"
+KIND_CHART = "chart"
+KINDS = (KIND_STEP, KIND_ANALYSIS, KIND_SOURCE, KIND_TARGET, KIND_CHART)
+
+_DEFINITION_TYPES: dict[str, type] = {
+    KIND_STEP: StepDefinition,
+    KIND_ANALYSIS: AnalysisDefinition,
+    KIND_SOURCE: SourceReader,
+    KIND_TARGET: DataWriter,
+    KIND_CHART: ChartRenderer,
+}
+_BUNDLE_ATTRIBUTES = {
+    KIND_STEP: "STEPS",
+    KIND_ANALYSIS: "ANALYSES",
+    KIND_SOURCE: "SOURCES",
+    KIND_TARGET: "TARGETS",
+    KIND_CHART: "CHARTS",
+}
 
 
 class PluginError(ValueError):
@@ -53,7 +84,7 @@ class PluginInfo:
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
             raise ValueError("PluginInfo name must not be empty.")
-        if self.kind not in {KIND_STEP, KIND_ANALYSIS}:
+        if self.kind not in KINDS:
             raise ValueError(f"Unknown plugin kind: {self.kind!r}.")
 
     def to_dict(self) -> dict[str, Any]:
@@ -85,8 +116,8 @@ def _flatten(value: Any, kind: str, depth: int = 0) -> list[Any]:
 
     if depth > 3:
         raise PluginError("Plugin value is nested too deeply.")
-    expected = StepDefinition if kind == KIND_STEP else AnalysisDefinition
-    attribute = "STEPS" if kind == KIND_STEP else "ANALYSES"
+    expected = _DEFINITION_TYPES[kind]
+    attribute = _BUNDLE_ATTRIBUTES[kind]
     if isinstance(value, expected):
         return [value]
     if isinstance(value, Mapping):
@@ -116,6 +147,13 @@ class PluginManager:
     analysis_registry: AnalysisRegistry = field(
         default_factory=lambda: DEFAULT_ANALYSIS_REGISTRY
     )
+    source_registry: dict[str, SourceReader] = field(
+        default_factory=lambda: SOURCE_READERS
+    )
+    target_registry: dict[str, DataWriter] = field(default_factory=lambda: WRITERS)
+    chart_registry: dict[str, ChartRenderer] = field(
+        default_factory=lambda: CHART_RENDERERS
+    )
     infos: list[PluginInfo] = field(default_factory=list)
     _loaded_keys: set[tuple[str, str, str]] = field(default_factory=set, repr=False)
     _installed: list[Any] = field(default_factory=list, repr=False)
@@ -130,9 +168,26 @@ class PluginManager:
         if entry_points is not None:
             self._installed = entry_points
         discovered: list[PluginInfo] = []
-        for group, kind, registry in (
-            (STEP_GROUP, KIND_STEP, self.step_registry),
-            (ANALYSIS_GROUP, KIND_ANALYSIS, self.analysis_registry),
+        for group, kind, register in (
+            (STEP_GROUP, KIND_STEP, self.step_registry.register),
+            (ANALYSIS_GROUP, KIND_ANALYSIS, self.analysis_registry.register),
+            (
+                SOURCE_GROUP,
+                KIND_SOURCE,
+                lambda item: register_source(item, registry=self.source_registry),
+            ),
+            (
+                TARGET_GROUP,
+                KIND_TARGET,
+                lambda item: register_writer(item, registry=self.target_registry),
+            ),
+            (
+                CHART_GROUP,
+                KIND_CHART,
+                lambda item: register_chart_renderer(
+                    item, registry=self.chart_registry
+                ),
+            ),
         ):
             for entry in _select(self._installed, group):
                 name = str(getattr(entry, "name", "") or "plugin")
@@ -141,7 +196,7 @@ class PluginManager:
                 if key in self._loaded_keys:
                     continue
                 self._loaded_keys.add(key)
-                info = self._load_one(name, kind, value, entry, registry)
+                info = self._load_one(name, kind, value, entry, register)
                 self.infos.append(info)
                 discovered.append(info)
         return tuple(discovered)
@@ -152,7 +207,7 @@ class PluginManager:
         kind: str,
         value: str,
         entry: Any,
-        registry: StepRegistry | AnalysisRegistry,
+        register: Any,
     ) -> PluginInfo:
         try:
             loaded = entry.load()
@@ -160,7 +215,7 @@ class PluginManager:
             if not definitions:
                 raise PluginError("The entry point exposed no definitions.")
             for definition in definitions:
-                registry.register(definition)
+                register(definition)
         except Exception as exc:  # a broken plugin must not break the app
             return PluginInfo(
                 name=name, kind=kind, source=value, loaded=False, error=str(exc)
@@ -174,6 +229,9 @@ class PluginManager:
             "registered": {
                 "steps": len(self.step_registry),
                 "analyses": len(self.analysis_registry),
+                "sources": len(self.source_registry),
+                "targets": len(self.target_registry),
+                "charts": len(self.chart_registry),
             },
             "groups": list(PLUGIN_GROUPS),
         }
@@ -213,10 +271,17 @@ def load_plugins(
 
 __all__ = [
     "ANALYSIS_GROUP",
+    "CHART_GROUP",
+    "KINDS",
     "KIND_ANALYSIS",
+    "KIND_CHART",
+    "KIND_SOURCE",
     "KIND_STEP",
+    "KIND_TARGET",
     "PLUGIN_GROUPS",
+    "SOURCE_GROUP",
     "STEP_GROUP",
+    "TARGET_GROUP",
     "PluginError",
     "PluginInfo",
     "PluginManager",

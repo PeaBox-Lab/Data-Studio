@@ -35,7 +35,9 @@ def chart(
     )
 
 
-@pytest.mark.parametrize("chart_type", list(ChartType))
+@pytest.mark.parametrize(
+    "chart_type", [item for item in ChartType if item is not ChartType.CUSTOM]
+)
 def test_every_chart_type_renders_standalone_svg(chart_type: ChartType) -> None:
     if chart_type is ChartType.HEATMAP:
         rows = tuple(

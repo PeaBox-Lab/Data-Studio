@@ -359,10 +359,12 @@ Phase 5 turns the workbench into an extensible platform. The first slices are in
 - **Monitoring.** `data-studio experiment-monitor` compares fresh data with the saved
   profile using PSI (stable &lt; 0.1, watch &lt; 0.25, drift above) and persists the report
   next to the experiment.
-- **Plugin API.** Third-party packages advertise `data_studio.steps` or
-  `data_studio.analyses` entry points; a broken plugin is recorded in
+- **Plugin API.** Third-party packages advertise `data_studio.steps`,
+  `data_studio.analyses`, `data_studio.sources`, `data_studio.targets` or
+  `data_studio.charts` entry points; a broken plugin is recorded in
   `data-studio plugins`, never raised. Plugin definitions land in the same registries
-  the CLI, API and workspace already use.
+  the CLI, API and workspace already use, so a new source format or export target is
+  available to `read_source`/`write_table` immediately.
 - **Portable bundles.** `data-studio publish` writes a zip (or folder) bundle with the
   project manifest, datasets, pipeline, analyses, dashboards, model, formats,
   experiments and reports plus a `BUNDLE.json` of SHA-256 checksums and a README.

@@ -183,7 +183,10 @@ def _cmd_plugins(args: argparse.Namespace) -> int:
             print(f"  {info['kind']:<8} {info['name']:<24} {status}")
     print(
         f"\n{catalog['registered']['steps']} step(s), "
-        f"{catalog['registered']['analyses']} analysis operation(s) registered."
+        f"{catalog['registered']['analyses']} analysis operation(s), "
+        f"{catalog['registered']['sources']} source(s), "
+        f"{catalog['registered']['targets']} target(s), "
+        f"{catalog['registered']['charts']} chart(s) registered."
     )
     return 0
 

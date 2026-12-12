@@ -75,6 +75,7 @@ class ChartType(StrEnum):
     PIE = "pie"
     DONUT = "donut"
     WATERFALL = "waterfall"
+    CUSTOM = "custom"
 
 
 class FilterKind(StrEnum):
