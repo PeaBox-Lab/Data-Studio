@@ -184,7 +184,12 @@ def _prepare(table: DuckDBTable, time_column: str, value_column: str) -> SeriesD
     if is_datetime:
         data[time_column] = pd.to_datetime(data[time_column], errors="coerce")
     elif time_type not in NUMERIC_TYPES:
-        parsed = pd.to_datetime(data[time_column], errors="coerce")
+        try:
+            parsed = pd.to_datetime(
+                data[time_column], errors="coerce", format="mixed"
+            )
+        except (TypeError, ValueError):
+            parsed = pd.to_datetime(data[time_column], errors="coerce")
         if parsed.notna().any():
             if int(parsed.isna().sum()) > int(data[time_column].isna().sum()):
                 raise AnalysisError(
@@ -337,6 +342,45 @@ def _standard_diagnostics(series: SeriesData) -> list[Diagnostic]:
             )
         )
     return diagnostics
+
+
+MAX_TREND_POINTS = 2000
+MAX_ARIMA_POINTS = 2000
+
+
+def _subsample_series(
+    series: SeriesData, time_column: str, value_column: str, max_points: int
+) -> tuple[SeriesData, int]:
+    """Evenly subsample a long series so O(n^2) / iterative fits stay tractable.
+
+    Returns ``(series, original_n)``; when no subsampling is needed the
+    original series is returned unchanged. The caller is responsible for
+    reporting the subsampling in its diagnostics.
+    """
+
+    original_n = len(series.values)
+    if original_n <= max_points:
+        return series, original_n
+    indices = np.unique(
+        np.linspace(0, original_n - 1, max_points).round().astype(int)
+    )
+    frame = series.frame.iloc[indices].reset_index(drop=True)
+    scale = (original_n - 1) / max(1, len(indices) - 1)
+    sampled = SeriesData(
+        frame=frame,
+        time_column=time_column,
+        value_column=value_column,
+        is_datetime=series.is_datetime,
+        step_seconds=(
+            series.step_seconds * scale if series.step_seconds else None
+        ),
+        frequency=series.frequency,
+        seasonal_period=series.seasonal_period,
+        duplicates=0,
+        gaps=0,
+        rows_dropped=0,
+    )
+    return sampled, original_n
 
 
 # -- summary ---------------------------------------------------------------
@@ -838,16 +882,30 @@ def seasonal_decompose(
 
 
 def _sen_slope(times: np.ndarray, values: np.ndarray) -> float | None:
-    slopes: list[float] = []
+    """Median of all pairwise slopes, computed in vectorised blocks."""
+
     n = len(values)
-    for first in range(n - 1):
-        for second in range(first + 1, n):
-            delta = times[second] - times[first]
-            if delta != 0:
-                slopes.append((values[second] - values[first]) / delta)
-    if not slopes:
+    if n < 2:
         return None
-    return float(np.median(slopes))
+    blocks: list[np.ndarray] = []
+    block_size = 256
+    for start in range(0, n - 1, block_size):
+        stop = min(n, start + block_size)
+        delta_t = times[None, :] - times[start:stop, None]
+        delta_v = values[None, :] - values[start:stop, None]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            slopes = np.where(delta_t != 0, delta_v / np.where(delta_t == 0, 1.0, delta_t), np.nan)
+        # Keep only pairs (i, j) with j > i.
+        rows = np.arange(start, stop)[:, None]
+        columns = np.arange(n)[None, :]
+        slopes = np.where(columns > rows, slopes, np.nan)
+        blocks.append(slopes[np.isfinite(slopes)])
+    if not blocks:
+        return None
+    all_slopes = np.concatenate(blocks) if len(blocks) > 1 else blocks[0]
+    if all_slopes.size == 0:
+        return None
+    return float(np.median(all_slopes))
 
 
 def trend_test(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisResult:
@@ -857,6 +915,11 @@ def trend_test(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisR
     if not 0.0 < alpha < 1.0:
         raise AnalysisError("Alpha must be strictly between 0 and 1.")
     series = _prepare(context.table, time_column, value_column)
+    # Mann-Kendall/Sen are O(n^2); on a 100k-point series that is ~5e9 pairs.
+    # Evenly subsample long series and say so in the result.
+    series, original_n = _subsample_series(
+        series, time_column, value_column, MAX_TREND_POINTS
+    )
     values = series.values
     n = len(values)
     if n < 4:
@@ -897,6 +960,16 @@ def trend_test(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisR
     fitted = intercept + (slope or 0.0) * numeric_times
 
     diagnostics = _standard_diagnostics(series)
+    if original_n > n:
+        diagnostics.append(
+            Diagnostic.info(
+                "series_subsampled",
+                f"The series had {original_n:,} observations; an evenly spaced "
+                f"subsample of {n:,} was used so the O(n^2) test could finish.",
+                observations=original_n,
+                observations_used=n,
+            )
+        )
     significant = pvalue < alpha
     diagnostics.append(
         Diagnostic.info(
@@ -921,6 +994,7 @@ def trend_test(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisR
     trend_text = "increasing" if statistic > 0 else "decreasing" if statistic < 0 else "flat"
     metrics = {
         "n": n,
+        "n_total": original_n,
         "s_statistic": num(statistic),
         "z": num(z_value),
         "p_value": p_value(pvalue),
@@ -1215,6 +1289,11 @@ def arima_forecast(
     constant = trend == "constant" and d == 0
 
     series = _prepare(context.table, time_column, value_column)
+    # The conditional-sum-of-squares fit loops over every point per optimiser
+    # iteration; cap very long series with an evenly spaced subsample.
+    series, original_n = _subsample_series(
+        series, time_column, value_column, MAX_ARIMA_POINTS
+    )
     values = series.values
     n = len(values)
     if n < max(8, p + d + q + 4):
@@ -1259,6 +1338,17 @@ def arima_forecast(
 
     holdout_metrics: dict[str, Any] = {}
     diagnostics = _standard_diagnostics(series)
+    if original_n > n:
+        diagnostics.append(
+            Diagnostic.info(
+                "series_subsampled",
+                f"The series had {original_n:,} observations; an evenly spaced "
+                f"subsample of {n:,} was fitted so the optimiser could finish "
+                "in reasonable time.",
+                observations=original_n,
+                observations_used=n,
+            )
+        )
     if backtest and backtest < n - max(8, p + d + q + 4):
         train = values[:-backtest]
         test = values[-backtest:]
@@ -1382,6 +1472,7 @@ def arima_forecast(
         "q": q,
         "trend": trend,
         "n": n,
+        "n_total": original_n,
         "horizon": horizon,
         "aic": num(fitted["aic"]),
         "bic": num(fitted["bic"]),

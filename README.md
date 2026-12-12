@@ -6,7 +6,9 @@ R, SAS, Tableau and Power BI.
 
 **Start here - the simple desktop app.** Data Studio now ships a small, friendly desktop app:
 open a file, tidy it, chart it and save it. No jargon, no clutter - just five screens
-(Home, My table, Clean, Charts, Save & share) with undo and a built-in help guide.
+(Start, Data, Prepare, Insights, Share) with a persistent context/undo header
+and a built-in help guide. The full revamp plan is in
+[`docs/REVAMP_ROADMAP.md`](docs/REVAMP_ROADMAP.md).
 
 ```powershell
 .\run_data_studio.bat        # or: python -m data_studio.ui   (after pip install -r requirements.txt)
@@ -61,6 +63,11 @@ Then open <http://127.0.0.1:8765>. Interactive API docs are at `/docs`.
 
 ```powershell
 data-studio add-dataset .\examples\demo .\data\sales.csv --id sales
+# Excel workbooks: list tabs, pick one, or import every tab as its own dataset
+data-studio sheets .\data\book.xlsx
+data-studio add-dataset .\examples\demo .\data\book.xlsx --sheet Sales
+data-studio add-dataset .\examples\demo .\data\book.xlsx --all-sheets   # book__Sales, book__Regions, ...
+data-studio export .\examples\demo .\data\book.xlsx --workbook          # every dataset -> one tab
 data-studio add-step .\examples\demo trim_text --params '{"columns":["region"]}'
 data-studio add-step .\examples\demo cast --params '{"column":"amount","dtype":"float","try_cast":true}'
 data-studio add-step .\examples\demo drop_missing --params '{"columns":["amount"]}'
@@ -118,6 +125,11 @@ From the API:
 curl -X POST http://127.0.0.1:8765/api/v1/analyses/run `
   -H "Content-Type: application/json" `
   -d '{"analysis":"quality_profile","params":{}}'
+
+# Run several analyses at once: one bad option does not abort the rest
+curl -X POST http://127.0.0.1:8765/api/v1/analyses/batch `
+  -H "Content-Type: application/json" `
+  -d '{"analyses":[{"analysis":"descriptive_stats","params":{}},{"analysis":"quality_profile","params":{}}]}'
 
 curl -X POST http://127.0.0.1:8765/api/v1/charts/render `
   -H "Content-Type: application/json" `

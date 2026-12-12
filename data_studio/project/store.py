@@ -25,9 +25,9 @@ from ..engine.duckdb_engine import (
     SourceRef,
     sql_path,
 )
-from ..io.readers import read_source
-from ..io.sniff import CsvOptions, SourceFormat
-from ..io.writers import write_table
+from ..io.readers import read_excel_sheets, read_source
+from ..io.sniff import CsvOptions, SourceFormat, detect_format
+from ..io.writers import write_table, write_workbook
 from ..kernel.schema import TableSchema
 from ..kernel.table import TableData
 from ..pipeline.model import Pipeline
@@ -247,10 +247,77 @@ class Project:
             table=table,
         )
 
-        requested = _sanitise_dataset_id(dataset_id or resolved.stem)
-        if replace:
-            if requested not in self.dataset_ids():
-                raise ProjectError(f"Cannot replace unknown dataset {requested!r}.")
+        return self._store_table(
+            source_table,
+            dataset_id=dataset_id or resolved.stem,
+            replace=replace,
+            strict_replace=True,
+            source_name=source_name or str(resolved),
+        )
+
+    def add_excel_workbook(
+        self,
+        source: str | Path,
+        *,
+        dataset_prefix: str | None = None,
+        source_format: str | SourceFormat | None = None,
+        replace: bool = False,
+        source_name: str | None = None,
+    ) -> list[DatasetEntry]:
+        """Import every worksheet of an Excel workbook as its own dataset.
+
+        Each tab becomes ``<prefix>__<sheet>`` (sanitised, de-duplicated), so a
+        three-tab workbook yields three datasets that can be joined, analysed
+        and modelled independently. Completely empty tabs are skipped.
+        ``replace=True`` replaces a dataset only when that exact id already
+        exists; new sheets are added.
+        """
+
+        resolved = Path(source).resolve()
+        if not resolved.is_file():
+            raise ProjectError(f"Source file not found: {resolved}")
+        fmt = detect_format(resolved)
+        if source_format is not None:
+            try:
+                fmt = SourceFormat(str(source_format).casefold())
+            except ValueError as exc:
+                raise ProjectError(
+                    f"Unsupported source format: {source_format!r}."
+                ) from exc
+        if fmt is not SourceFormat.EXCEL:
+            raise ProjectError(
+                f"{resolved.name!r} is not an Excel workbook; "
+                "use add_dataset() for a single file."
+            )
+        prefix = dataset_prefix or resolved.stem
+        sheets = read_excel_sheets(self.engine, resolved, name_prefix=prefix)
+        entries: list[DatasetEntry] = []
+        for sheet_name, table in sheets.items():
+            entries.append(
+                self._store_table(
+                    table,
+                    dataset_id=f"{prefix}__{sheet_name}",
+                    replace=replace,
+                    source_name=source_name or str(resolved),
+                )
+            )
+        return entries
+
+    def _store_table(
+        self,
+        source_table: DuckDBTable,
+        *,
+        dataset_id: str,
+        replace: bool,
+        source_name: str,
+        strict_replace: bool = False,
+    ) -> DatasetEntry:
+        """Write a lazy table into the project as Parquet and record it."""
+
+        requested = _sanitise_dataset_id(dataset_id)
+        if replace and strict_replace and requested not in self.dataset_ids():
+            raise ProjectError(f"Cannot replace unknown dataset {requested!r}.")
+        if replace and requested in self.dataset_ids():
             final_id = requested
         else:
             final_id = _unique_dataset_id(requested, self.dataset_ids())
@@ -258,28 +325,21 @@ class Project:
         relative = f"datasets/{final_id}.parquet"
         destination = safe_project_path(self.root, relative)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        write_table(
-            self.engine,
-            source_table,
-            destination,
-            overwrite=True,
-        )
+        write_table(self.engine, source_table, destination, overwrite=True)
 
         stored = self._table_for_parquet(destination, final_id, source_table.schema)
-        rows = stored.count()
         entry = DatasetEntry(
             id=final_id,
             path=relative,
             format=DatasetFormat.PARQUET,
             schema=stored.schema,
             checksum_sha256=sha256_file(destination),
-            rows=rows,
-            source=source_name or str(resolved),
+            rows=stored.count(),
+            source=source_name,
         )
-
         manifest = (
             self.manifest.replace_dataset(entry)
-            if replace
+            if replace and final_id in self.dataset_ids()
             else self.manifest.add_dataset(entry)
         )
         self.manifest = save_manifest(self.root, manifest)
@@ -340,9 +400,15 @@ class Project:
         dataset_id: str | None = None,
         source_format: str | SourceFormat | None = None,
         csv_options: CsvOptions | Mapping[str, Any] | None = None,
+        sheet_name: str | int = 0,
         replace: bool = False,
-    ) -> DatasetEntry:
-        """Import an uploaded file without keeping the original bytes."""
+        all_sheets: bool = False,
+    ) -> DatasetEntry | list[DatasetEntry]:
+        """Import an uploaded file without keeping the original bytes.
+
+        With ``all_sheets=True`` an Excel upload becomes one dataset per tab
+        and a list of entries is returned; otherwise a single entry.
+        """
 
         if not isinstance(data, (bytes, bytearray)):
             raise TypeError("Uploaded data must be bytes.")
@@ -354,11 +420,20 @@ class Project:
         try:
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(bytes(data))
+            if all_sheets:
+                return self.add_excel_workbook(
+                    temporary,
+                    dataset_prefix=dataset_id or Path(filename).stem,
+                    source_format=source_format,
+                    replace=replace,
+                    source_name=filename,
+                )
             return self.add_dataset(
                 temporary,
                 dataset_id=dataset_id or Path(filename).stem,
                 source_format=source_format,
                 csv_options=csv_options,
+                sheet_name=sheet_name,
                 replace=replace,
                 source_name=filename,
             )
@@ -523,6 +598,37 @@ class Project:
             destination,
             source_format=source_format,
             overwrite=overwrite,
+        )
+
+    def export_workbook(
+        self,
+        tables: dict[str, DuckDBTable],
+        destination: str | Path,
+        *,
+        overwrite: bool = True,
+    ) -> Path:
+        """Export several tables as one multi-sheet Excel workbook."""
+
+        return write_workbook(
+            self.engine, tables, destination, overwrite=overwrite
+        )
+
+    def export_all_datasets_workbook(
+        self,
+        destination: str | Path,
+        *,
+        overwrite: bool = True,
+    ) -> Path:
+        """Export every stored dataset as one sheet of a workbook."""
+
+        tables = {
+            dataset_id: self.dataset_table(dataset_id)
+            for dataset_id in self.dataset_ids()
+        }
+        if not tables:
+            raise ProjectError("The project has no datasets to export.")
+        return self.export_workbook(
+            tables, destination, overwrite=overwrite
         )
 
     # -- integrity ---------------------------------------------------------

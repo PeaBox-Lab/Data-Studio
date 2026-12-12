@@ -29,6 +29,7 @@ web/dist/
 
 # Local projects and scratch files
 examples/
+docs/sample-customers-*.csv
 *.local.*
 _review_*.py
 

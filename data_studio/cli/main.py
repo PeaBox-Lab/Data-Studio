@@ -26,6 +26,7 @@ from ..dashboard import (
     write_dashboard_report,
 )
 from ..engine.duckdb_engine import EngineError
+from ..io.readers import excel_sheet_info
 from ..io.sniff import CsvOptions
 from ..kernel.table import TableData
 from ..ml import (
@@ -263,6 +264,23 @@ def _csv_options(args: argparse.Namespace) -> CsvOptions | None:
 def _cmd_add_dataset(args: argparse.Namespace) -> int:
     try:
         with _open(args) as project:
+            if args.all_sheets:
+                entries = project.add_excel_workbook(
+                    Path(args.source),
+                    dataset_prefix=args.id,
+                    source_format=args.format,
+                    replace=args.replace,
+                )
+                if args.json:
+                    _print_json([entry.to_dict() for entry in entries])
+                else:
+                    for entry in entries:
+                        print(
+                            f"Imported {entry.id!r}: {entry.rows or 0} rows, "
+                            f"{len(entry.schema)} columns -> {entry.path}"
+                        )
+                    print(f"Imported {len(entries)} worksheet(s).")
+                return 0
             sheet: str | int = args.sheet
             if isinstance(sheet, str) and sheet.isdigit():
                 sheet = int(sheet)
@@ -282,6 +300,29 @@ def _cmd_add_dataset(args: argparse.Namespace) -> int:
                     f"Imported {entry.id!r}: {entry.rows or 0} rows, "
                     f"{len(entry.schema)} columns -> {entry.path}"
                 )
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_sheets(args: argparse.Namespace) -> int:
+    try:
+        info = excel_sheet_info(Path(args.source))
+        if args.json:
+            _print_json(info)
+            return 0
+        _print_table(
+            ("sheet", "rows", "columns", "hidden"),
+            [
+                (
+                    item["name"],
+                    item["rows"] if item["rows"] is not None else "?",
+                    item["columns"] if item["columns"] is not None else "?",
+                    "yes" if item["hidden"] else "no",
+                )
+                for item in info
+            ],
+        )
         return 0
     except _ERRORS as exc:
         return _fail(exc)
@@ -460,6 +501,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
 def _cmd_export(args: argparse.Namespace) -> int:
     try:
         with _open(args) as project:
+            if getattr(args, "workbook", False):
+                destination = project.export_all_datasets_workbook(
+                    Path(args.destination),
+                    overwrite=not args.no_overwrite,
+                )
+                if args.json:
+                    _print_json({"destination": str(destination), "workbook": True})
+                    return 0
+                print(f"Exported all datasets as workbook sheets to {destination}")
+                return 0
             result = project.run_pipeline(
                 dataset_id=args.dataset,
                 use_cache=not args.no_cache,
@@ -1503,6 +1554,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_dataset.add_argument("--id", help="Dataset id (defaults to the file name).")
     add_dataset.add_argument("--format", help="Force the source format.")
     add_dataset.add_argument("--sheet", default=0, help="Excel worksheet name or index.")
+    add_dataset.add_argument(
+        "--all-sheets",
+        action="store_true",
+        help="Import every Excel worksheet as its own dataset (<file>__<sheet>).",
+    )
     add_dataset.add_argument("--table", help="Table name inside a DuckDB database.")
     add_dataset.add_argument("--delimiter", help="CSV delimiter override.")
     add_dataset.add_argument("--quote", help="CSV quote character override.")
@@ -1515,6 +1571,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_dataset.add_argument("--json", action="store_true", help="Emit JSON.")
     add_dataset.set_defaults(handler=_cmd_add_dataset)
+
+    sheets = subparsers.add_parser(
+        "sheets", help="List the worksheets in an Excel workbook."
+    )
+    sheets.add_argument("source", help="Excel file to inspect.")
+    sheets.add_argument("--json", action="store_true", help="Emit JSON.")
+    sheets.set_defaults(handler=_cmd_sheets)
 
     datasets = subparsers.add_parser("datasets", help="List project datasets.")
     datasets.add_argument("project", help="Project directory.")
@@ -1575,6 +1638,11 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("project", help="Project directory.")
     export.add_argument("destination", help="Output .parquet, .csv, .json or .xlsx file.")
     export.add_argument("--dataset", help="Override the pipeline dataset.")
+    export.add_argument(
+        "--workbook",
+        action="store_true",
+        help="Write every project dataset as one worksheet of an .xlsx workbook.",
+    )
     export.add_argument("--format", help="Force the output format.")
     export.add_argument("--no-cache", action="store_true", help="Ignore cached steps.")
     export.add_argument(

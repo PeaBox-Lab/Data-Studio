@@ -14,6 +14,7 @@ The goal is one local-first app that anyone can open without training: **import 
 | 0.6 | Done | **Workspace dashboards** — calendar & time intelligence (running total, YoY), drill-down + cross-filter, what-if parameters, scheduled dashboard refresh |
 | 0.7 | Done | **Phase 4** — formula bar (typed DSL, fill down, find/replace, TSV copy), Pivot view (rows/values/columns with per-value aggregations), conditional formatting (data bars, heatmap, highlight) persisted per dataset, desktop validation lists, Python/R code steps, and reproducible script export (Python or R) |
 | 0.8 | Done | **Phase 5 (first slices)** — ML experiment contract with holdout/k-fold evaluation, leaderboard, permutation importance, ROC AUC/log loss, confusion matrices, Markdown model cards, PSI drift monitoring, plugin API across steps, analyses, sources, targets and charts, optional API tokens, portable project bundles, an accessibility pass, and a 10M-row performance baseline |
+| 0.9 | Done | **Workbook + analysis robustness** — Excel workbooks import every tab (desktop Tab picker, CLI `--all-sheets`/`sheets`, API `sheet`/`all_sheets`, project `add_excel_workbook`, workbook export); Analyze options are visible with role-aware column defaults, failures render inline, **Run quick profile** + `POST /analyses/batch` run several analyses without one bad option aborting the rest, and chi-square/ANOVA/pairwise/trend/ARIMA refuse or subsample instead of hanging on high-cardinality or very long data. See [`docs/AUDIT_2026-12-12.md`](docs/AUDIT_2026-12-12.md) |
 
 ## Phase 0.2 — Analyze (done)
 
@@ -115,9 +116,9 @@ Not exposed (requires a second dataset in project mode): join, union.
 - **Accessibility pass**: skip link, labelled controls and dialogs, decorative icons hidden, live regions, focus-visible outlines and a static audit test.
 - **Performance baseline**: 10M-row DuckDB aggregation in ~0.2s against a 30s budget.
 
-## Later (optional)
+## Next (0.10, from the 2026-12-12 audit)
 
-- Semantic dashboards (KPI tiles + shared slicers)
-- Project persistence (.pdw folders) instead of scratch-only
-- Headless scheduling (Task Scheduler/cron)
-- **Phase 5 — performance budget baseline established**: 10M-row DuckDB aggregation completes in ~0.2s (target <30s)
+- Desktop analyses/steps off the UI thread with progress + cancel; preview/streaming grid mode for very large files instead of materialising everything in the Qt model.
+- Sheet picker before import (desktop + workspace) using `GET /api/v1/datasets/describe-source`; record the source sheet on each imported dataset.
+- CLI `analyze-many` mirroring `POST /api/v1/analyses/batch`; `xlrd` in the `excel` extra (or stop advertising `.xls`).
+- Single version scheme, locked dependencies, CI running mypy, packaged installers (see [`docs/AUDIT_2026-12-12.md`](docs/AUDIT_2026-12-12.md)).

@@ -6,6 +6,7 @@ The UI layer in ``app.py`` calls these helpers and never re-implements them.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -27,19 +28,83 @@ SAMPLE = pd.DataFrame(
 SUPPORTED = "CSV, Excel, JSON or Parquet"
 
 
-def load_table(path: str | Path) -> pd.DataFrame:
-    """Read a CSV/Excel/JSON/Parquet file into a DataFrame."""
+def excel_sheets(path: str | Path) -> list[str]:
+    """List the worksheet (tab) names in an Excel workbook."""
+    from ..io.readers import excel_sheets as _sheets
+
+    return _sheets(path)
+
+
+def load_table(
+    path: str | Path, *, sheet_name: str | int = 0
+) -> pd.DataFrame:
+    """Read a CSV/Excel/JSON/Parquet file into a DataFrame.
+
+    For Excel, ``sheet_name`` selects one tab (name or 0-based index);
+    the default is the first tab, matching older behaviour. Use
+    :func:`load_workbook` to read every tab.
+    """
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix in {".csv", ".txt"}:
         return pd.read_csv(path)
     if suffix in {".xlsx", ".xls", ".xlsm"}:
-        return pd.read_excel(path)
+        engine = "openpyxl" if suffix in {".xlsx", ".xlsm"} else None
+        try:
+            return pd.read_excel(path, sheet_name=sheet_name, engine=engine)
+        except ImportError as exc:
+            raise ValueError(
+                "Opening Excel needs the 'openpyxl' package. "
+                "Reinstall with run_data_studio.bat or run: pip install openpyxl"
+            ) from exc
+        except Exception as exc:
+            sheets = ""
+            if _is_excel(path):
+                try:
+                    sheets = ", ".join(excel_sheets(path))
+                except Exception:
+                    sheets = ""
+            hint = f" Available tabs: {sheets}." if sheets else ""
+            raise ValueError(
+                f"Could not read tab {sheet_name!r} from {path.name!r}.{hint} ({exc})"
+            ) from exc
     if suffix == ".json":
         return pd.read_json(path)
     if suffix == ".parquet":
         return pd.read_parquet(path)
     raise ValueError(f"'{path.name}' is not supported yet. Supported files: {SUPPORTED}.")
+
+
+def _is_excel(path: Path) -> bool:
+    return path.suffix.lower() in {".xlsx", ".xls", ".xlsm"}
+
+
+def load_workbook(path: str | Path) -> dict[str, pd.DataFrame]:
+    """Read every tab of an Excel workbook into ``{sheet: DataFrame}``.
+
+    Completely empty tabs (no columns) are skipped. Non-Excel files return
+    a single-entry dict keyed by the file stem, so callers can treat every
+    source the same way.
+    """
+    path = Path(path)
+    if _is_excel(path):
+        engine = "openpyxl" if path.suffix.lower() in {".xlsx", ".xlsm"} else None
+        try:
+            frames = pd.read_excel(path, sheet_name=None, engine=engine)
+        except ImportError as exc:
+            raise ValueError(
+                "Opening Excel needs the 'openpyxl' package. "
+                "Reinstall with run_data_studio.bat or run: pip install openpyxl"
+            ) from exc
+        workbook = {
+            str(name): frame
+            for name, frame in frames.items()
+            if frame is not None and len(frame.columns) > 0
+        }
+        if not workbook:
+            raise ValueError(f"{path.name!r} has no tabs with data columns.")
+        return workbook
+    return {path.stem: load_table(path)}
 
 
 def save_table(df: pd.DataFrame, path: str | Path) -> Path:
@@ -54,6 +119,37 @@ def save_table(df: pd.DataFrame, path: str | Path) -> Path:
         df.to_parquet(path, index=False)
     else:
         raise ValueError("Choose a .csv, .xlsx or .parquet file name.")
+    return path
+
+
+_BAD_SHEET_CHARS = set("[]:*?/\\")
+
+
+def _safe_sheet_name(value: str, taken: set[str]) -> str:
+    cleaned = "".join("_" if char in _BAD_SHEET_CHARS else char for char in str(value))
+    cleaned = cleaned.strip().strip("'") or "Sheet"
+    candidate = cleaned[:31]
+    counter = 2
+    stem = candidate
+    while candidate.casefold() in taken:
+        suffix = f"_{counter}"
+        candidate = f"{stem[: 31 - len(suffix)]}{suffix}"
+        counter += 1
+    taken.add(candidate.casefold())
+    return candidate
+
+
+def save_workbook(frames: Mapping[str, pd.DataFrame], path: str | Path) -> Path:
+    """Write several DataFrames to one Excel workbook, one tab each."""
+    if not frames:
+        raise ValueError("There is nothing to save yet.")
+    path = Path(path)
+    if path.suffix.lower() not in {".xlsx", ".xlsm"}:
+        raise ValueError("Choose an .xlsx file name for a workbook.")
+    taken: set[str] = set()
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        for name, frame in frames.items():
+            frame.to_excel(writer, sheet_name=_safe_sheet_name(str(name), taken), index=False)
     return path
 
 
@@ -174,10 +270,13 @@ __all__ = [
     "clean_all",
     "describe",
     "drop_duplicates",
+    "excel_sheets",
     "fill_missing",
     "load_table",
+    "load_workbook",
     "quality_summary",
     "save_table",
+    "save_workbook",
     "to_numbers",
     "trim_text",
 ]

@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QByteArray, QSettings, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -38,10 +38,12 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
     QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -51,33 +53,51 @@ from ..kernel.chart_render import render_chart
 from ..reporting import write_html_report
 from ..version import __version__ as APP_VERSION
 from . import core
-from .analyses import list_analyses, run_analysis
+from .analyses import list_analyses, run_analysis, run_quick_profile
+from .params import inspect_columns, suggest_params
 from .process import apply_step, list_steps, parse_aggregations, parse_mapping
 
 STYLE = """
-QMainWindow, QWidget { background: #f6f7fb; color: #1f2933; font-size: 13px; }
-#sidebar { background: #ffffff; border-right: 1px solid #e2e5ec; }
-#appName { font-size: 18px; font-weight: 700; color: #1d4ed8; padding: 6px 10px; }
-#appTag { color: #68737f; font-size: 11px; padding: 0 10px 12px 10px; }
-QToolButton#nav { border: none; border-radius: 8px; padding: 10px 12px;
-  font-size: 13px; text-align: left; }
-QToolButton#nav:hover { background: #eef1fb; }
-QToolButton#nav:checked { background: #dbe7ff; color: #1d4ed8; font-weight: 600; }
-#pageTitle { font-size: 22px; font-weight: 700; }
-#pageHint { color: #68737f; }
-#card { background: #ffffff; border: 1px solid #e2e5ec; border-radius: 12px; }
-#cardTitle { font-size: 15px; font-weight: 700; }
-QPushButton { border: 1px solid #d4d9e3; background: #ffffff;
-  border-radius: 8px; padding: 8px 14px; }
-QPushButton:hover { background: #eef1fb; border-color: #b9c4ff; }
-QPushButton#primary { background: #1d4ed8; border-color: #1d4ed8; color: white; font-weight: 600; }
-QPushButton#primary:hover { background: #1e40af; }
+QMainWindow, QWidget { background: #f8fafc; color: #0f172a; font-size: 13px;
+  font-family: "Segoe UI", "Inter", sans-serif; }
+#sidebar { background: #ffffff; border-right: 1px solid #e2e8f0; }
+#appName { font-size: 19px; font-weight: 700; color: #1d4ed8; padding: 8px 12px 2px 12px; }
+#appTag { color: #475569; font-size: 11px; padding: 0 12px 12px 12px; }
+#contextbar { background: #ffffff; border-bottom: 1px solid #e2e8f0; }
+#contextTitle { font-size: 13px; font-weight: 600; }
+#contextStats { color: #475569; font-size: 12px; }
+QToolButton#nav { border: none; border-radius: 8px; padding: 11px 14px;
+  font-size: 14px; text-align: left; color: #334155; }
+QToolButton#nav:hover { background: #eff6ff; }
+QToolButton#nav:checked { background: #dbeafe; color: #1d4ed8; font-weight: 600; }
+QToolButton#nav:focus { outline: 2px solid #2563eb; outline-offset: -2px; }
+#pageTitle { font-size: 24px; font-weight: 700; color: #0f172a; }
+#pageHint { color: #475569; font-size: 13px; }
+#card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; }
+#cardTitle { font-size: 16px; font-weight: 700; color: #0f172a; }
+QPushButton { border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a;
+  border-radius: 8px; padding: 8px 16px; }
+QPushButton:hover { background: #eff6ff; border-color: #93c5fd; }
+QPushButton:focus { outline: 2px solid #2563eb; outline-offset: 1px; }
+QPushButton:disabled { color: #94a3b8; background: #f1f5f9; }
+QPushButton#primary { background: #2563eb; border-color: #2563eb; color: white; font-weight: 600; }
+QPushButton#primary:hover { background: #1d4ed8; }
+QPushButton#primary:disabled { background: #93c5fd; border-color: #93c5fd; color: white; }
 QPushButton#big { padding: 14px 18px; font-size: 14px; }
-QLineEdit, QComboBox { border: 1px solid #d4d9e3; border-radius: 8px;
-  padding: 6px 8px; background: white; }
-QTableView { background: white; border: 1px solid #e2e5ec;
-  border-radius: 8px; gridline-color: #eceff5; }
-QStatusBar { background: #ffffff; border-top: 1px solid #e2e5ec; }
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { border: 1px solid #cbd5e1; border-radius: 8px;
+  padding: 7px 10px; background: white; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+  border: 2px solid #2563eb; }
+QListWidget { background: white; border: 1px solid #e2e8f0; border-radius: 10px; padding: 4px; }
+QListWidget::item:selected { background: #dbeafe; color: #1e3a8a; }
+QTableView { background: white; border: 1px solid #e2e8f0;
+  border-radius: 10px; gridline-color: #eef2f7; }
+QTabWidget::pane { border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 10px; }
+QTabBar::tab { background: #e2e8f0; border: 1px solid #cbd5e1; padding: 8px 18px;
+  border-bottom: none; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+QTabBar::tab:selected { background: #ffffff; font-weight: 600; color: #1d4ed8; }
+QSplitter::handle { background: #e2e8f0; width: 6px; }
+QStatusBar { background: #ffffff; border-top: 1px solid #e2e8f0; color: #334155; }
 """
 
 
@@ -90,6 +110,7 @@ class DataFrameModel(QAbstractTableModel):
     """
 
     rejected = Signal(str)
+    edited = Signal(int, int, object)  # df row, column index, previous value
 
     def __init__(self) -> None:
         super().__init__()
@@ -118,16 +139,26 @@ class DataFrameModel(QAbstractTableModel):
     def frame(self) -> pd.DataFrame:
         return self._df.copy()
 
+    def peek_frame(self) -> pd.DataFrame:
+        """Return the live frame without copying (callers must not mutate it)."""
+        return self._df
+
     def set_filter(self, text: str) -> None:
         self.beginResetModel()
         needle = text.strip().lower()
         if not needle:
             self._visible = list(range(len(self._df)))
+        elif len(self._df.columns) == 0:
+            self._visible = []
         else:
-            self._visible = [
-                i for i, row in self._df.iterrows()
-                if any(needle in str(v).lower() for v in row.values)
-            ]
+            # Vectorised per-column contains: iterrows over 100k rows took
+            # seconds per keystroke.
+            mask = pd.Series(False, index=self._df.index)
+            for column in self._df.columns:
+                mask |= self._df[column].astype(str).str.contains(
+                    needle, regex=False, case=False, na=False
+                )
+            self._visible = [i for i, keep in enumerate(mask.to_numpy()) if keep]
         self.endResetModel()
 
     def rowCount(self, parent=None) -> int:
@@ -147,6 +178,8 @@ class DataFrameModel(QAbstractTableModel):
             return QColor("#fff4d6")
         if role == Qt.ForegroundRole and pd.isna(value):
             return QColor("#a16207")
+        if role == Qt.AccessibleTextRole and pd.isna(value):
+            return "missing"
         is_num = pd.api.types.is_numeric_dtype(self._df.iloc[:, index.column()])
         if role == Qt.TextAlignmentRole and is_num:
             return Qt.AlignRight | Qt.AlignVCenter
@@ -164,13 +197,18 @@ class DataFrameModel(QAbstractTableModel):
                 f"'{text}' is not allowed in {column}; pick one of: {', '.join(allowed)}"
             )
             return False
+        previous = self._df.iat[row, index.column()]
+        if str(previous) == text:
+            return True
         try:
             if pd.api.types.is_numeric_dtype(self._df[column]):
                 value = float("nan") if str(value).strip() == "" else float(value)
             self._df.iat[row, index.column()] = value
             self.dataChanged.emit(index, index)
+            self.edited.emit(row, index.column(), previous)
             return True
         except (ValueError, TypeError):
+            self.rejected.emit(f"'{text}' is not a number for {column}; leave blank for missing.")
             return False
 
     def flags(self, index):
@@ -239,56 +277,96 @@ class MainWindow(QMainWindow):
         self.undo_stack: list[tuple[pd.DataFrame, str]] = []
         self.current_file: Path | None = None
         self._last_analysis_result: Any = None
+        self._last_analysis_results: list[Any] = []
+        self._workbook: dict[str, pd.DataFrame] = {}
+        self._current_sheet: str | None = None
+        self._undo_by_sheet: dict[str, list[tuple[pd.DataFrame, str]]] = {}
+        self._param_for_analysis: str | None = None
+        self._chart_drawn = False
         self._build()
+        self._install_shortcuts()
         self.load_frame(core.SAMPLE, name="Sample data", remember=False, announce=False)
-        self.statusBar().showMessage("Ready - try the buttons on the left, starting with Home.")
+        self.statusBar().showMessage("Ready - try the buttons on the left, starting with Start.")
+
+    def _install_shortcuts(self) -> None:
+        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_file)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=lambda: self.save_file())
+        QShortcut(QKeySequence("Ctrl+Z"), self, activated=self.undo)
+        find = QShortcut(QKeySequence("Ctrl+F"), self)
+        find.activated.connect(self._focus_search)
+
+    def _focus_search(self) -> None:
+        self.show_page("table")
+        search = getattr(self, "search_box", None)
+        if search is not None:
+            search.setFocus()
 
     # ------------------------------------------------------------- layout
 
     def _build(self) -> None:
         root = QWidget()
-        shell = QHBoxLayout(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # Persistent context header: what am I looking at, and safety actions.
+        header = QFrame()
+        header.setObjectName("contextbar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(16, 8, 16, 8)
+        self.context_label = QLabel("Sample data")
+        self.context_label.setObjectName("contextTitle")
+        self.context_stats = QLabel("")
+        self.context_stats.setObjectName("contextStats")
+        header_layout.addWidget(self.context_label)
+        header_layout.addWidget(self.context_stats)
+        header_layout.addStretch(1)
+        self.header_undo_btn = QPushButton("Undo")
+        self.header_undo_btn.setToolTip("Undo the last change (Ctrl+Z)")
+        self.header_undo_btn.clicked.connect(self.undo)
+        self.header_undo_btn.setEnabled(False)
+        header_save_btn = QPushButton("Save a copy…")
+        header_save_btn.setToolTip("Save the current table (Ctrl+S)")
+        header_save_btn.clicked.connect(lambda: self.save_file())
+        header_layout.addWidget(self.header_undo_btn)
+        header_layout.addWidget(header_save_btn)
+        outer.addWidget(header)
+
+        shell = QHBoxLayout()
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
+        outer.addLayout(shell, 1)
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(210)
+        sidebar.setFixedWidth(200)
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(10, 14, 10, 14)
         name = QLabel("Data Studio")
         name.setObjectName("appName")
-        tag = QLabel(f"Everyday data work, made simple\nVersion {APP_VERSION}")
+        tag = QLabel(f"Everyday data work\nVersion {APP_VERSION}")
         tag.setObjectName("appTag")
+        tag.setWordWrap(True)
         side.addWidget(name)
         side.addWidget(tag)
 
         self.nav_buttons: dict[str, QToolButton] = {}
-        for key, label in [
-            ("home", "Home"),
-            ("table", "My table"),
-            ("clean", "Clean"),
-            ("process", "Process"),
-            ("analyze", "Analyze"),
-            ("charts", "Charts"),
-            ("export", "Save & share"),
+        for key, label, tip in [
+            ("home", "Start", "Open a file, or pick up where you left off"),
+            ("table", "Data", "See and search your data, fix cells by hand"),
+            ("prepare", "Prepare", "Quick clean fixes plus all processing steps"),
+            ("insights", "Insights", "Analyses, quick profile, and charts"),
+            ("export", "Share", "Save a copy, reports, and summaries"),
         ]:
             button = QToolButton()
             button.setObjectName("nav")
             button.setText(label)
+            button.setAccessibleName(label)
             button.setCheckable(True)
             button.setToolButtonStyle(Qt.ToolButtonTextOnly)
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             button.clicked.connect(lambda _=False, k=key: self.show_page(k))
-            button.setToolTip({
-                "home": "Start here - open a file or try the sample",
-                "table": "See and search your data, fix cells by hand",
-                "clean": "One-click fixes for gaps, duplicates and messy text",
-                "process": "Do real data processing: filter, cast, rename, derive, pivot...",
-                "analyze": "Summarise, profile and find patterns in your data",
-                "charts": "Turn a column into a picture",
-                "export": "Save a copy and copy a plain-English summary",
-            }[key])
+            button.setToolTip(tip)
             side.addWidget(button)
             self.nav_buttons[key] = button
         side.addStretch(1)
@@ -303,48 +381,193 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.addWidget(self._home_page())
         self.pages.addWidget(self._table_page())
-        self.pages.addWidget(self._clean_page())
-        self.pages.addWidget(self._process_page())
-        self.pages.addWidget(self._analyze_page())
-        self.pages.addWidget(self._charts_page())
+        self.pages.addWidget(self._prepare_page())
+        self.pages.addWidget(self._insights_page())
         self.pages.addWidget(self._export_page())
         shell.addWidget(self.pages, 1)
         self.setCentralWidget(root)
         self.show_page("home")
 
+    def _prepare_page(self) -> QWidget:
+        """Clean presets and full processing steps, one destination."""
+        tabs = QTabWidget()
+        tabs.setAccessibleName("Prepare")
+        tabs.addTab(self._clean_page(), "Quick clean")
+        tabs.addTab(self._process_page(), "All steps")
+        self.prepare_tabs = tabs
+        return tabs
+
+    def _insights_page(self) -> QWidget:
+        """Analyses and the chart builder, one destination."""
+        tabs = QTabWidget()
+        tabs.setAccessibleName("Insights")
+        tabs.addTab(self._analyze_page(), "Analyses")
+        tabs.addTab(self._charts_page(), "Charts")
+        self.insights_tabs = tabs
+        return tabs
+
     def show_page(self, key: str) -> None:
-        order = ["home", "table", "clean", "process", "analyze", "charts", "export"]
+        aliases = {
+            "start": "home",
+            "data": "table",
+            "share": "export",
+        }
+        key = aliases.get(key, key)
+        if key == "clean":
+            key = "prepare"
+            if hasattr(self, "prepare_tabs"):
+                self.prepare_tabs.setCurrentIndex(0)
+        elif key == "process":
+            key = "prepare"
+            if hasattr(self, "prepare_tabs"):
+                self.prepare_tabs.setCurrentIndex(1)
+        elif key == "analyze":
+            key = "insights"
+            if hasattr(self, "insights_tabs"):
+                self.insights_tabs.setCurrentIndex(0)
+        elif key == "charts":
+            key = "insights"
+            if hasattr(self, "insights_tabs"):
+                self.insights_tabs.setCurrentIndex(1)
+        order = ["home", "table", "prepare", "insights", "export"]
         self.pages.setCurrentIndex(order.index(key))
         for name, button in self.nav_buttons.items():
             button.setChecked(name == key)
         hints = {
-            "home": "Pick one of the three actions to get going.",
-            "table": "Click any cell to fix it by hand. Use the search box to find rows fast.",
-            "clean": "Hover any button to see exactly what it will do. Every fix can be undone.",
-            "process": "Real processing steps on the loaded table. Every step can be undone.",
-            "analyze": "Pick an analysis, set any needed options, then press Run.",
-            "charts": "Choose what to plot, then press 'Make the chart'.",
+            "home": "Open a file to begin - Excel workbooks keep every tab.",
+            "table": "Click any cell to fix it by hand (Ctrl+Z undoes it). Ctrl+F searches.",
+            "prepare": "Quick clean for common fixes; All steps for full processing.",
+
+            "insights": "Pick an analysis or run the quick profile, then chart the result.",
             "export": "Choose where to save, or copy the summary to paste anywhere.",
         }
         self.statusBar().showMessage(hints[key])
+        if key == "export" and hasattr(self, "summary_box"):
+            self.refresh_summary()
+
+    def _refresh_header(self, summary: dict[str, Any] | None = None) -> None:
+        if not hasattr(self, "context_label"):
+            return
+        if self.current_file is not None:
+            title = self.current_file.name
+        elif self._workbook:
+            title = "Sample data"
+        else:
+            title = "No data"
+        if self._current_sheet:
+            sheets = list(self._workbook)
+            if len(sheets) > 1:
+                position = sheets.index(self._current_sheet) + 1
+                title += f"  ·  Tab “{self._current_sheet}” ({position}/{len(sheets)})"
+            elif self.current_file is not None:
+                title += f"  ·  {self._current_sheet}"
+        self.context_label.setText(title)
+        try:
+            if summary is None:
+                summary = core.quality_summary(self.model.peek_frame())
+            self.context_stats.setText(
+                f"{summary['rows']:,} rows · {summary['columns']} columns · "
+                f"{summary['missing']} missing · {summary['duplicates']} duplicates"
+            )
+        except Exception:
+            self.context_stats.setText("")
+        self.header_undo_btn.setEnabled(bool(self.undo_stack))
+        depth = len(self.undo_stack)
+        self.header_undo_btn.setText(f"Undo ({depth})" if depth else "Undo")
 
     # ------------------------------------------------------------- state
 
     def load_frame(
-        self, df: pd.DataFrame, name: str, remember: bool = True, announce: bool = True
+        self,
+        df: pd.DataFrame,
+        name: str,
+        remember: bool = True,
+        announce: bool = True,
+        *,
+        workbook: dict[str, pd.DataFrame] | None = None,
+        sheet: str | None = None,
     ) -> None:
+        self._workbook = dict(workbook) if workbook else {name: df}
+        self._current_sheet = sheet or next(iter(self._workbook), name)
+        self._workbook[self._current_sheet] = df
+        self._sync_sheet_combo()
         self.model.set_frame(df)
         self._apply_validation_delegates()
-        self.undo_stack.clear()
+        self._undo_by_sheet = {self._current_sheet: []}
+        self.undo_stack = self._undo_by_sheet[self._current_sheet]
+        self._chart_drawn = False
         self.history.clear()
+        self._last_analysis_result = None
+        self._last_analysis_results = []
         self.current_file = Path(name) if remember and Path(name).suffix else None
         self._refresh_counts()
         self._refresh_columns()
         self._refresh_history()
         if announce:
-            self.statusBar().showMessage(
-                f"Opened {name} - {len(df):,} rows, {len(df.columns)} columns.", 6000
+            tab_note = (
+                f" ({len(self._workbook)} tabs - use the Tab picker)"
+                if len(self._workbook) > 1
+                else ""
             )
+            self.statusBar().showMessage(
+                f"Opened {name} - {len(df):,} rows, {len(df.columns)} columns{tab_note}.",
+                6000,
+            )
+
+    def _sync_sheet_combo(self) -> None:
+        if not hasattr(self, "sheet_combo"):
+            return
+        self.sheet_combo.blockSignals(True)
+        try:
+            self.sheet_combo.clear()
+            self.sheet_combo.addItems(list(self._workbook.keys()))
+            if self._current_sheet in self._workbook:
+                self.sheet_combo.setCurrentText(self._current_sheet)
+            self.sheet_combo.setEnabled(len(self._workbook) > 1)
+            visible = len(self._workbook) > 1
+            self.sheet_combo.setVisible(visible)
+            if hasattr(self, "sheet_label"):
+                self.sheet_label.setVisible(visible)
+        finally:
+            self.sheet_combo.blockSignals(False)
+
+    def _stash_current_sheet(self) -> None:
+        if self._current_sheet is not None and hasattr(self, "model"):
+            self._workbook[self._current_sheet] = self.model.frame()
+
+    def _on_sheet_changed(self, sheet: str) -> None:
+        if not sheet or sheet == self._current_sheet or sheet not in self._workbook:
+            return
+        self._stash_current_sheet()
+        if self._current_sheet is not None:
+            self._undo_by_sheet[self._current_sheet] = self.undo_stack
+        self._current_sheet = sheet
+        frame = self._workbook[sheet]
+        # Per-tab undo: switching tabs never discards recovery for a tab.
+        self.undo_stack = self._undo_by_sheet.setdefault(sheet, [])
+        self._chart_drawn = False
+        if hasattr(self, "history"):
+            self.history.addItem(f"Switched to tab {sheet!r}")
+        self._last_analysis_result = None
+        self._last_analysis_results = []
+        if hasattr(self, "save_report_btn"):
+            self.save_report_btn.setEnabled(False)
+        self.model.set_frame(frame)
+        self._apply_validation_delegates()
+        self._refresh_counts()
+        self._refresh_columns()
+        # Parameter forms were built for the previous tab's columns.
+        item = self.analysis_list.currentItem() if hasattr(self, "analysis_list") else None
+        if item is not None:
+            self._build_parameter_widgets(str(item.data(Qt.UserRole) or ""))
+        step_item = self.step_list.currentItem() if hasattr(self, "step_list") else None
+        if step_item is not None:
+            self._on_step_selected(step_item)
+        self.statusBar().showMessage(
+            f"Tab {sheet!r}: {len(frame):,} rows, {len(frame.columns)} columns. "
+            "Edits are kept per tab; saving as Excel writes all tabs.",
+            6000,
+        )
 
     def current_frame(self) -> pd.DataFrame:
         return self.model.frame()
@@ -352,11 +575,29 @@ class MainWindow(QMainWindow):
     def apply_change(self, df: pd.DataFrame, description: str) -> None:
         self.undo_stack.append((self.current_frame(), description))
         self.model.set_frame(df)
+        if self._current_sheet is not None:
+            self._workbook[self._current_sheet] = df
         self._apply_validation_delegates()
         self.history.addItem(f"- {description}")
         self._refresh_counts()
         self._refresh_columns()
         self.statusBar().showMessage(f"Done: {description}. (Ctrl+Z to undo)", 6000)
+
+    def _on_cell_edited(self, row: int, column_index: int, previous: object) -> None:
+        """Record a grid edit so Ctrl+Z can undo it (previously bypassed undo)."""
+        frame_before = self.model.frame()
+        try:
+            frame_before.iat[row, column_index] = previous
+            column = str(frame_before.columns[column_index])
+        except (IndexError, ValueError, TypeError):
+            return
+        description = f"Edited {column} (row {row + 1})"
+        self.undo_stack.append((frame_before, description))
+        if self._current_sheet is not None:
+            self._workbook[self._current_sheet] = self.model.frame()
+        self.history.addItem(f"- {description}")
+        self._refresh_counts()
+        self._refresh_columns()
 
     def undo(self) -> None:
         if not self.undo_stack:
@@ -364,6 +605,8 @@ class MainWindow(QMainWindow):
             return
         frame, description = self.undo_stack.pop()
         self.model.set_frame(frame)
+        if self._current_sheet is not None:
+            self._workbook[self._current_sheet] = frame
         self._apply_validation_delegates()
         self.history.addItem(f"- Undid: {description}")
         self._refresh_counts()
@@ -371,7 +614,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Undid: {description}", 5000)
 
     def _refresh_counts(self) -> None:
-        df = self.model.frame()
+        df = self.model.peek_frame()
         summary = core.quality_summary(df)
         self.table_stats.setText(
             f"{summary['rows']:,} rows  ·  {summary['columns']} columns  ·  "
@@ -381,9 +624,10 @@ class MainWindow(QMainWindow):
             f"{summary['rows']:,} rows · {summary['columns']} columns · "
             f"{summary['completeness']}% complete"
         )
+        self._refresh_header(summary)
 
     def _refresh_columns(self) -> None:
-        df = self.model.frame()
+        df = self.model.peek_frame()
         numeric = list(df.columns)
         for combo in (self.x_combo, self.y_combo):
             current = combo.currentText()
@@ -418,24 +662,25 @@ class MainWindow(QMainWindow):
         layout.addLayout(column)
 
         row = QHBoxLayout()
-        for title, desc, action, tip in [
+        for title, desc, action, tip, button_text in [
             ("Open my file", "CSV, Excel, JSON or Parquet from this computer", self.open_file,
-             "Pick a file - it opens instantly in the My table screen"),
+             "Pick a file - it opens instantly in the Data screen", "Open file…"),
             ("Keep the sample", "Play with built-in machine sensor data", self.open_sample,
-             "Reload the sample dataset"),
+             "Reload the sample dataset", "Use sample data"),
             ("Tidy everything", "Fill gaps, drop duplicates, trim spaces - one click",
              self.clean_everything,
-             "Runs all gentle fixes safely; nothing is deleted without undo"),
+             "Runs all gentle fixes safely; nothing is deleted without undo", "Tidy now"),
         ]:
             card = QFrame()
             card.setObjectName("card")
-            card.setFixedSize(300, 150)
+            card.setMinimumSize(220, 130)
             card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(16, 14, 16, 14)
             card_title = QLabel(title)
             card_title.setObjectName("cardTitle")
             card_desc = QLabel(desc)
             card_desc.setWordWrap(True)
-            button = QPushButton("Go")
+            button = QPushButton(button_text)
             button.setObjectName("primary")
             button.setToolTip(tip)
             button.clicked.connect(action)
@@ -443,20 +688,48 @@ class MainWindow(QMainWindow):
             card_layout.addWidget(card_desc)
             card_layout.addStretch(1)
             card_layout.addWidget(button)
-            row.addWidget(card)
+            row.addWidget(card, 1)
         layout.addLayout(row)
 
         recent_label = QLabel("Recent files")
         recent_label.setObjectName("cardTitle")
         layout.addWidget(recent_label)
         self.recent_list = QListWidget()
-        self.recent_list.setMaximumHeight(150)
+        self.recent_list.setMaximumHeight(170)
+        self.recent_list.setAccessibleName("Recent files")
         self.recent_list.itemDoubleClicked.connect(self._open_recent)
-        self.recent_list.setToolTip("Double-click a file to reopen it")
+        self.recent_list.setToolTip("Double-click a file to reopen it, or use the buttons below")
         layout.addWidget(self.recent_list)
+        recent_row = QHBoxLayout()
+        open_recent_btn = QPushButton("Open selected")
+        open_recent_btn.setToolTip("Open the selected recent file")
+        open_recent_btn.clicked.connect(self._open_selected_recent)
+        remove_recent_btn = QPushButton("Remove from list")
+        remove_recent_btn.setToolTip("Remove the selected file from recent files")
+        remove_recent_btn.clicked.connect(self._remove_selected_recent)
+        recent_row.addWidget(open_recent_btn)
+        recent_row.addWidget(remove_recent_btn)
+        recent_row.addStretch(1)
+        layout.addLayout(recent_row)
         self._fill_recents()
         layout.addStretch(1)
         return page
+
+    def _open_selected_recent(self) -> None:
+        item = self.recent_list.currentItem()
+        if item is not None:
+            self._open_recent(item)
+
+    def _remove_selected_recent(self) -> None:
+        item = self.recent_list.currentItem()
+        if item is None:
+            return
+        path = item.text()
+        recents = self.settings.value("recentFiles", [])
+        if isinstance(recents, str):
+            recents = [recents]
+        self.settings.setValue("recentFiles", [r for r in recents if r != path])
+        self._fill_recents()
 
     def _fill_recents(self) -> None:
         if not hasattr(self, "recent_list"):
@@ -478,9 +751,17 @@ class MainWindow(QMainWindow):
         if path.exists():
             self._load_path(path)
         else:
+            recents = self.settings.value("recentFiles", [])
+            if isinstance(recents, str):
+                recents = [recents]
+            self.settings.setValue(
+                "recentFiles", [r for r in recents if r != str(path)]
+            )
+            self._fill_recents()
             QMessageBox.warning(
                 self, "File not found",
-                f"Could not find:\n{path}\n\nIt may have moved or been renamed.",
+                f"Could not find:\n{path}\n\nIt may have moved or been renamed. "
+                "Removed it from Recent files.",
             )
 
     def _table_page(self) -> QWidget:
@@ -489,8 +770,8 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 24)
         column, _ = heading(
-            "My table",
-            "Your data, front and centre. Click any cell to fix it;"
+            "Data",
+            "Your data, front and centre. Click any cell to fix it (Ctrl+Z undoes);"
             " amber cells are missing values.",
         )
         layout.addLayout(column)
@@ -505,24 +786,45 @@ class MainWindow(QMainWindow):
         save_button = QPushButton("Save a copy…")
         save_button.setToolTip("Save the current table as CSV, Excel or Parquet")
         save_button.clicked.connect(self.save_file)
-        lists_button = QPushButton("Lists…")
+        lists_button = QPushButton("Allowed values…")
         lists_button.setToolTip(
             "Restrict a column to a set of allowed values "
             "(e.g. region = North, South, East)"
         )
         lists_button.clicked.connect(self._validation_lists_dialog)
+        self.sheet_label = QLabel("Tab:")
+        sheet_label = self.sheet_label
+        sheet_label.setToolTip("Excel tab to show. Edits are kept separately per tab.")
+        self.sheet_combo = QComboBox()
+        self.sheet_combo.setToolTip(
+            "All tabs in the opened Excel file. Pick one to work on it; "
+            "saving as Excel writes every tab back."
+        )
+        self.sheet_combo.currentTextChanged.connect(self._on_sheet_changed)
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Search all columns…")
+        self.search_box.setMinimumWidth(230)
+        self.search_box.setPlaceholderText("Search all columns… (Ctrl+F)")
+        self.search_box.setAccessibleName("Search rows")
         self.search_box.setToolTip("Type to filter rows; clear to see everything again")
-        self.search_box.textChanged.connect(lambda text: self.model.set_filter(text))
+        self.search_box.textChanged.connect(self._on_search_text)
+        clear_search_btn = QPushButton("Clear")
+        clear_search_btn.setToolTip("Clear the search and show all rows")
+        clear_search_btn.clicked.connect(lambda: self.search_box.clear())
+        self.search_count = QLabel("")
+        self.search_count.setObjectName("pageHint")
         for widget in (open_button, sample_button, save_button, lists_button):
             toolbar.addWidget(widget)
+        toolbar.addWidget(sheet_label)
+        toolbar.addWidget(self.sheet_combo)
         toolbar.addStretch(1)
+        toolbar.addWidget(self.search_count)
         toolbar.addWidget(self.search_box)
+        toolbar.addWidget(clear_search_btn)
         layout.addLayout(toolbar)
 
         self.model = DataFrameModel()
         self.model.rejected.connect(self._validation_rejected)
+        self.model.edited.connect(self._on_cell_edited)
         self.view = QTableView()
         self.view.setModel(self.model)
         self.view.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -538,6 +840,15 @@ class MainWindow(QMainWindow):
         self.table_stats.setObjectName("pageHint")
         layout.addWidget(self.table_stats)
         return page
+
+    def _on_search_text(self, text: str) -> None:
+        self.model.set_filter(text)
+        total = len(self.model.peek_frame())
+        shown = self.model.rowCount()
+        if text.strip():
+            self.search_count.setText(f"{shown:,} of {total:,} rows")
+        else:
+            self.search_count.setText("")
 
     def _validation_rejected(self, message: str) -> None:
         self.statusBar().showMessage(message, 8000)
@@ -618,7 +929,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 24)
         column, _ = heading(
-            "Clean",
+            "Quick clean",
             "One button per common problem. Every change can be undone, so experiment freely.",
         )
         layout.addLayout(column)
@@ -669,40 +980,66 @@ class MainWindow(QMainWindow):
     def _process_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setContentsMargins(20, 18, 20, 18)
         column, _ = heading(
-            "Process",
-            "Do real data processing steps to clean and reshape your data. "
-            "Pick a step, fill its options, press Apply. Every step can be undone.",
+            "All steps",
+            "Pick a step on the left, set its options, press Apply. Every step can be undone.",
         )
         layout.addLayout(column)
 
-        # Step list
+        splitter = QSplitter(Qt.Horizontal)
+
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        self.step_search = QLineEdit()
+        self.step_search.setPlaceholderText("Search steps…")
+        self.step_search.setAccessibleName("Search steps")
+        self.step_search.textChanged.connect(self._filter_step_list)
+        left_layout.addWidget(self.step_search)
         list_label = QLabel("Available steps")
         list_label.setObjectName("cardTitle")
-        layout.addWidget(list_label)
-
+        left_layout.addWidget(list_label)
         self.step_list = QListWidget()
+        self.step_list.setAccessibleName("Processing steps")
         self.step_list.setToolTip("Select a step, fill the options, press Apply")
         self.step_list.itemClicked.connect(self._on_step_selected)
+        self.step_list.currentItemChanged.connect(
+            lambda cur, _prev: self._on_step_selected(cur) if cur is not None else None
+        )
         self._populate_step_list()
-        layout.addWidget(self.step_list, 1)
+        left_layout.addWidget(self.step_list, 1)
+        join_note = QLabel(
+            "Join / Union need two datasets: use a project in the web workspace "
+            "or CLI (data-studio add-step … join)."
+        )
+        join_note.setObjectName("pageHint")
+        join_note.setWordWrap(True)
+        left_layout.addWidget(join_note)
+        left.setMinimumWidth(240)
+        splitter.addWidget(left)
 
-        # Description of selected step
-        self._step_desc = QLabel("")
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        self._step_desc = QLabel("Choose a step on the left to see what it does.")
         self._step_desc.setObjectName("pageHint")
         self._step_desc.setWordWrap(True)
-        layout.addWidget(self._step_desc)
+        right_layout.addWidget(self._step_desc)
 
-        # Parameter widgets
         self.step_param_widget = QWidget()
         self.step_param_widget.setLayout(QVBoxLayout())
-        layout.addWidget(self.step_param_widget)
+        param_scroll = QScrollArea()
+        param_scroll.setWidgetResizable(True)
+        param_scroll.setFrameShape(QFrame.NoFrame)
+        param_scroll.setWidget(self.step_param_widget)
+        right_layout.addWidget(param_scroll, 1)
 
-        # Apply button + undo, on one row
         btn_layout = QHBoxLayout()
         self.apply_step_btn = QPushButton("Apply step")
         self.apply_step_btn.setObjectName("primary")
+        self.apply_step_btn.setEnabled(False)
+        self.apply_step_btn.setToolTip("Pick a step on the left first")
         self.apply_step_btn.clicked.connect(self._on_apply_step)
         btn_layout.addWidget(self.apply_step_btn)
         btn_layout.addStretch(1)
@@ -710,17 +1047,67 @@ class MainWindow(QMainWindow):
         undo_button.setToolTip("Go back one processing step")
         undo_button.clicked.connect(self.undo)
         btn_layout.addWidget(undo_button)
-        layout.addLayout(btn_layout)
+        right_layout.addLayout(btn_layout)
+        splitter.addWidget(right)
+        splitter.setSizes([300, 700])
+        layout.addWidget(splitter, 1)
         return page
 
+    _STEP_CATEGORY_LABELS: ClassVar[dict[str, str]] = {
+        "clean": "Clean up",
+        "text": "Text",
+        "transform": "Transform",
+        "datetime": "Dates",
+        "aggregate": "Group & count",
+        "reshape": "Reshape",
+        "window": "Window",
+        "sample": "Sample",
+        "join": "Join",
+        "code": "Code",
+    }
+
     def _populate_step_list(self) -> None:
-        """Populate the steps list from the built-in registry with friendly names."""
+        """Populate the steps list grouped by category, with friendly names."""
         self.step_list.clear()
+        current_category: str | None = None
         for entry in list_steps():
+            category = str(entry.get("category") or "")
+            if category != current_category:
+                current_category = category
+                header = QListWidgetItem(
+                    self._STEP_CATEGORY_LABELS.get(category, category.title())
+                )
+                header.setFlags(Qt.NoItemFlags)
+                font = QFont()
+                font.setBold(True)
+                header.setFont(font)
+                header.setData(Qt.UserRole, "")
+                self.step_list.addItem(header)
             item = QListWidgetItem(str(entry.get("friendly_name") or entry.get("title")))
             item.setData(Qt.UserRole, str(entry.get("name") or ""))
             item.setToolTip(str(entry.get("description") or ""))
             self.step_list.addItem(item)
+
+    def _filter_step_list(self, text: str) -> None:
+        needle = text.strip().lower()
+        header: QListWidgetItem | None = None
+        header_has_visible = False
+
+        def flush_header() -> None:
+            if header is not None:
+                header.setHidden(bool(needle) and not header_has_visible)
+
+        for index in range(self.step_list.count()):
+            item = self.step_list.item(index)
+            if item.data(Qt.UserRole) in (None, ""):
+                flush_header()
+                header = item
+                header_has_visible = False
+                continue
+            visible = not needle or needle in item.text().lower()
+            item.setHidden(not visible)
+            header_has_visible = header_has_visible or visible
+        flush_header()
 
     def _on_step_selected(self, item: QListWidgetItem) -> None:
         """Handle selection of a step - build its parameter widgets."""
@@ -732,6 +1119,7 @@ class MainWindow(QMainWindow):
         entry = next((e for e in entries if e.get("name") == code), None)
         self._build_params_from_entry(entry, self.step_param_widget, "_step_param_widgets")
         self._step_desc.setText(str(entry.get("description") or ""))
+        self.apply_step_btn.setEnabled(True)
 
     def _collect_step_params(self) -> dict[str, Any]:
         """Collect resolved parameter values from the step parameter widgets."""
@@ -747,9 +1135,9 @@ class MainWindow(QMainWindow):
                 if not text:
                     continue
                 result[pname] = text
-            elif isinstance(widget, QDoubleSpinBox):
+            elif isinstance(widget, QDoubleSpinBox) and widget.property("touched"):
                 result[pname] = float(widget.value())
-            elif isinstance(widget, QSpinBox):
+            elif isinstance(widget, QSpinBox) and widget.property("touched"):
                 result[pname] = int(widget.value())
         return result
 
@@ -791,131 +1179,233 @@ class MainWindow(QMainWindow):
                     else:
                         params[pname] = value
                 except ValueError as exc:
-                    QMessageBox.critical(self, "Fix the options", str(exc))
+                    self.statusBar().showMessage(f"Fix the options: {exc}", 10000)
+                    if hasattr(self, "history"):
+                        self.history.addItem(f"- Could not apply {step_name}: {exc}")
                     return
 
         try:
             updated = apply_step(df, step_name, params)
         except Exception as exc:
-            QMessageBox.critical(self, "Could not apply step", str(exc))
+            self.statusBar().showMessage(f"Could not apply step: {exc}", 10000)
+            if hasattr(self, "history"):
+                self.history.addItem(f"- Could not apply {step_name}: {exc}")
             return
 
-        self.apply_change(updated, f"Processed: {step_name}")
-        self.statusBar().showMessage(f"Applied {step_name}. Ctrl+Z to undo.", 6000)
+        friendly = str((entry or {}).get("friendly_name") or step_name)
+        self.apply_change(updated, f"Applied step: {friendly}")
+        self.statusBar().showMessage(f"Applied {friendly}. Ctrl+Z to undo.", 6000)
 
     def _analyze_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setContentsMargins(20, 18, 20, 18)
         column, _ = heading(
-            "Analyze",
-            "Pick an analysis to run on the data currently loaded in 'My table'. "
+            "Analyses",
+            "Pick an analysis on the left, check its options on the right, then Run. "
             "Clean your data first for best results.",
         )
         layout.addLayout(column)
 
-        # Analysis list
+        splitter = QSplitter(Qt.Horizontal)
+
+        # Left: searchable, grouped catalogue + quick profile.
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        self.analysis_search = QLineEdit()
+        self.analysis_search.setPlaceholderText("Search analyses…")
+        self.analysis_search.setAccessibleName("Search analyses")
+        self.analysis_search.textChanged.connect(self._filter_analysis_list)
+        left_layout.addWidget(self.analysis_search)
         list_label = QLabel("Available analyses")
         list_label.setObjectName("cardTitle")
-        layout.addWidget(list_label)
-
+        left_layout.addWidget(list_label)
         self.analysis_list = QListWidget()
-        self.analysis_list.setToolTip("Double-click to run, or select and press Run")
+        self.analysis_list.setAccessibleName("Analyses")
+        self.analysis_list.setToolTip("Select an analysis, set its options, press Run analysis")
         self.analysis_list.itemClicked.connect(self._on_analysis_selected)
         self.analysis_list.itemDoubleClicked.connect(self._on_run_analysis)
+        self.analysis_list.currentItemChanged.connect(
+            lambda cur, _prev: self._on_analysis_selected(cur) if cur is not None else None
+        )
         self._populate_analysis_list()
-        layout.addWidget(self.analysis_list, 1)
+        left_layout.addWidget(self.analysis_list, 1)
+        self.quick_profile_btn = QPushButton("Run quick profile")
+        self.quick_profile_btn.setToolTip(
+            "Run several safe descriptive analyses at once (summary, quality, "
+            "value counts, crosstab, time series when possible). Anything the "
+            "table cannot support is listed with the reason instead of failing."
+        )
+        self.quick_profile_btn.clicked.connect(self._on_run_quick_profile)
+        left_layout.addWidget(self.quick_profile_btn)
+        left.setMinimumWidth(240)
+        splitter.addWidget(left)
 
-        # Parameter widgets (hidden until an analysis needs them)
+        # Right: options + result in one scrolling column; actions stay pinned.
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+
+        detail = QWidget()
+        detail_layout = QVBoxLayout(detail)
+        detail_layout.setContentsMargins(4, 0, 4, 0)
+
         self.param_widget = QWidget()
         self.param_layout = QVBoxLayout(self.param_widget)
         self.param_widget.setVisible(False)
-        layout.addWidget(self.param_widget)
+        detail_layout.addWidget(self.param_widget)
 
-        # Run button + Save report
+        self._metrics_label = QLabel(
+            "Choose an analysis on the left, then press “Run analysis”."
+        )
+        self._metrics_label.setObjectName("pageHint")
+        self._metrics_label.setWordWrap(True)
+        detail_layout.addWidget(self._metrics_label)
+
+        result_label = QLabel("Result")
+        result_label.setObjectName("cardTitle")
+        detail_layout.addWidget(result_label)
+        self.result_box = QPlainTextEdit()
+        self.result_box.setReadOnly(True)
+        self.result_box.setMinimumHeight(90)
+        self.result_box.setMaximumHeight(180)
+        self.result_box.setPlaceholderText(
+            "Your plain-language result will appear here."
+        )
+        self.result_box.setToolTip("Plain-language result; copy with Ctrl+C")
+        detail_layout.addWidget(self.result_box)
+
+        self.result_table_label = QLabel("Result table")
+        self.result_table_label.setObjectName("cardTitle")
+        self.result_table_label.setVisible(False)
+        detail_layout.addWidget(self.result_table_label)
+        self.result_table_scroll = QScrollArea()
+        self.result_table_scroll.setWidgetResizable(True)
+        self.result_table_scroll.setMinimumHeight(150)
+        self.result_table_scroll.setMaximumHeight(320)
+        self.result_table_scroll.setFrameShape(QFrame.NoFrame)
+        self.result_table_scroll.setVisible(False)
+        self.result_table_container = QWidget()
+        self.result_table_container_layout = QVBoxLayout(self.result_table_container)
+        self.result_table_scroll.setWidget(self.result_table_container)
+        detail_layout.addWidget(self.result_table_scroll)
+
+        self.diag_label = QLabel("Diagnostics / warnings")
+        self.diag_label.setObjectName("cardTitle")
+        self.diag_label.setVisible(False)
+        detail_layout.addWidget(self.diag_label)
+        self._diag_box = QPlainTextEdit()
+        self._diag_box.setReadOnly(True)
+        self._diag_box.setMaximumHeight(120)
+        self._diag_box.setVisible(False)
+        self._diag_box.setToolTip("Machine-readable diagnostics and warnings")
+        detail_layout.addWidget(self._diag_box)
+
+        self._charts_scroll = QScrollArea()
+        self._charts_scroll.setWidgetResizable(True)
+        self._charts_scroll.setMinimumHeight(160)
+        self._charts_scroll.setMaximumHeight(320)
+        self._charts_scroll.setFrameShape(QFrame.NoFrame)
+        self._charts_scroll.setVisible(False)
+        self._charts_container = QWidget()
+        self._charts_layout = QVBoxLayout(self._charts_container)
+        self._charts_scroll.setWidget(self._charts_container)
+        detail_layout.addWidget(self._charts_scroll)
+        detail_layout.addStretch(1)
+
+        detail_scroll = QScrollArea()
+        detail_scroll.setWidgetResizable(True)
+        detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        detail_scroll.setFrameShape(QFrame.NoFrame)
+        detail.setMinimumWidth(0)
+        detail_scroll.setWidget(detail)
+        right_layout.addWidget(detail_scroll, 1)
+
         btn_layout = QHBoxLayout()
         self.run_analysis_btn = QPushButton("Run analysis")
         self.run_analysis_btn.setObjectName("primary")
+        self.run_analysis_btn.setEnabled(False)
+        self.run_analysis_btn.setToolTip("Pick an analysis on the left first")
         self.run_analysis_btn.clicked.connect(self._on_run_analysis)
         self.save_report_btn = QPushButton("Save report as HTML...")
         self.save_report_btn.setToolTip(
-            "Save the result of the last analysis as a standalone HTML report"
+            "Save the result of the last analysis (or quick profile) as HTML"
         )
         self.save_report_btn.clicked.connect(self._on_save_analysis_report)
         self.save_report_btn.setEnabled(False)
         btn_layout.addWidget(self.run_analysis_btn)
         btn_layout.addWidget(self.save_report_btn)
         btn_layout.addStretch(1)
-        layout.addLayout(btn_layout)
-
-        # Metrics line
-        self._metrics_label = QLabel("")
-        self._metrics_label.setObjectName("pageHint")
-        layout.addWidget(self._metrics_label)
-
-        # Result area
-        result_label = QLabel("Result")
-        result_label.setObjectName("cardTitle")
-        layout.addWidget(result_label)
-
-        self.result_box = QPlainTextEdit()
-        self.result_box.setReadOnly(True)
-        self.result_box.setMaximumHeight(140)
-        self.result_box.setToolTip("Plain-language result; copy with Ctrl+C")
-        layout.addWidget(self.result_box, 1)
-
-        # Result table (rendered as a scrollable widget, replacing text preview)
-        result_table_label = QLabel("Result table")
-        result_table_label.setObjectName("cardTitle")
-        layout.addWidget(result_table_label)
-
-        self.result_table_scroll = QScrollArea()
-        self.result_table_scroll.setWidgetResizable(True)
-        self.result_table_scroll.setMinimumHeight(150)
-        self.result_table_scroll.setMaximumHeight(260)
-        self.result_table_scroll.setFrameShape(QFrame.NoFrame)
-        self.result_table_scroll.setVisible(False)
-        self.result_table_container = QWidget()
-        self.result_table_container_layout = QVBoxLayout(self.result_table_container)
-        self.result_table_scroll.setWidget(self.result_table_container)
-        layout.addWidget(self.result_table_scroll)
-
-        # Diagnostics / warnings
-        diag_label = QLabel("Diagnostics / warnings")
-        diag_label.setObjectName("cardTitle")
-        layout.addWidget(diag_label)
-
-        self._diag_box = QPlainTextEdit()
-        self._diag_box.setReadOnly(True)
-        self._diag_box.setMaximumHeight(100)
-        self._diag_box.setToolTip("Machine-readable diagnostics and warnings")
-        layout.addWidget(self._diag_box)
-
-        # Charts (analyses that emit ChartSpec)
-        self._charts_scroll = QScrollArea()
-        self._charts_scroll.setWidgetResizable(True)
-        self._charts_scroll.setMinimumHeight(160)
-        self._charts_scroll.setMaximumHeight(280)
-        self._charts_scroll.setFrameShape(QFrame.NoFrame)
-        self._charts_container = QWidget()
-        self._charts_layout = QVBoxLayout(self._charts_container)
-        self._charts_scroll.setWidget(self._charts_container)
-        layout.addWidget(self._charts_scroll)
+        right_layout.addLayout(btn_layout)
+        splitter.addWidget(right)
+        splitter.setSizes([300, 700])
+        layout.addWidget(splitter, 1)
         return page
 
+    _ANALYSIS_CATEGORY_LABELS: ClassVar[dict[str, str]] = {
+        "summary": "Summaries",
+        "distribution": "Counts & tables",
+        "relationship": "Relationships",
+        "quality": "Data quality",
+        "inference": "Tests — are groups different?",
+        "regression": "Regression — what predicts what?",
+        "time_series": "Time series",
+        "forecasting": "Forecasting",
+    }
+
     def _populate_analysis_list(self) -> None:
-        """Populate the analysis list from the built-in registry with friendly names."""
+        """Populate the analysis list grouped by category, with friendly names."""
         self.analysis_list.clear()
+        current_category: str | None = None
         for entry in list_analyses():
+            category = str(entry.get("category") or "")
+            if category != current_category:
+                current_category = category
+                header = QListWidgetItem(
+                    self._ANALYSIS_CATEGORY_LABELS.get(category, category.title())
+                )
+                header.setFlags(Qt.NoItemFlags)
+                font = QFont()
+                font.setBold(True)
+                header.setFont(font)
+                header.setData(Qt.UserRole, "")
+                self.analysis_list.addItem(header)
             item = QListWidgetItem(str(entry.get("title") or entry.get("name")))
             item.setData(Qt.UserRole, str(entry.get("name") or ""))
+            item.setToolTip(str(entry.get("description") or ""))
             self.analysis_list.addItem(item)
+
+    def _filter_analysis_list(self, text: str) -> None:
+        needle = text.strip().lower()
+        header: QListWidgetItem | None = None
+        header_has_visible = False
+
+        def flush_header() -> None:
+            if header is not None:
+                header.setHidden(bool(needle) and not header_has_visible)
+
+        for index in range(self.analysis_list.count()):
+            item = self.analysis_list.item(index)
+            if item.data(Qt.UserRole) in (None, ""):
+                flush_header()
+                header = item
+                header_has_visible = False
+                continue
+            visible = not needle or needle in item.text().lower()
+            item.setHidden(not visible)
+            header_has_visible = header_has_visible or visible
+        flush_header()
 
     def _build_parameter_widgets(self, analysis_code: str) -> None:
         """Build parameter widgets for the selected analysis in the param_widget area."""
         entries = list_analyses()
         entry = next((e for e in entries if e.get("name") == analysis_code), None)
+        self._param_for_analysis = analysis_code
         self._build_params_from_entry(entry, self.param_widget, "_param_widgets")
+        # These options were previously built but never shown, so users ran
+        # analyses blind with whatever defaults happened to be picked.
+        self.param_widget.setVisible(bool(entry and entry.get("params")))
 
     def _build_params_from_entry(
         self,
@@ -940,61 +1430,21 @@ class MainWindow(QMainWindow):
         if not entry:
             return
 
-        column_names = list(self.current_frame().columns) if hasattr(self, "current_frame") else []
-        numeric_columns: list[str] = []
-        datetime_columns: list[str] = []
-        object_columns: list[str] = []
-        for col in column_names:
-            try:
-                series = self.current_frame()[col]
-                import pandas.api.types as pdtypes
-
-                if pdtypes.is_numeric_dtype(series.dtype):
-                    numeric_columns.append(col)
-                elif pdtypes.is_datetime64_any_dtype(series.dtype):
-                    datetime_columns.append(col)
-                else:
-                    # Object/string series that look like ISO dates ('2026-...', '2025-...')
-                    if column_names and len(series) > 0:
-                        try:
-                            first_str = str(series.iloc[0]).strip()
-                            if first_str.startswith(("2026-", "2025-", "2024-")):
-                                datetime_columns.append(col)
-                            else:
-                                object_columns.append(col)
-                        except Exception:
-                            object_columns.append(col)
-                    else:
-                        object_columns.append(col)
-            except Exception:
-                pass
+        frame = self.model.peek_frame() if hasattr(self, "model") else pd.DataFrame()
+        column_names = [str(column) for column in frame.columns]
+        profile = inspect_columns(frame)
+        suggestions = suggest_params(
+            entry.get("params", []),
+            profile,
+            analysis_name=str(entry.get("name") or ""),
+        )
 
         def default_for(param: dict[str, Any]) -> Any:
-            """Return the param's declared default, or a sensible one for the current df."""
-            kind = param.get("kind")
-            name = str(param.get("name", "")).lower()
-            if kind == "columns":
-                # Numeric columns by default; for grouping columns users edit manually
-                return ",".join(numeric_columns[:2] or column_names[:2] or [])
-            if kind == "column":
-                # Smart pick: time-like params -> date col; value-like -> numeric col
-                if any(tok in name for tok in ("time", "date", "ts", "when")):
-                    if datetime_columns:
-                        return datetime_columns[0]
-                    if object_columns:
-                        return object_columns[0]
-                if any(tok in name for tok in ("value", "metric", "y", "response", "target")):
-                    return numeric_columns[0] if numeric_columns else (
-                        column_names[0] if column_names else ""
-                    )
-                # Fallback: numeric if available, else first column
-                return numeric_columns[0] if numeric_columns else (
-                    column_names[0] if column_names else ""
-                )
-            default = param.get("default")
-            if default is not None:
-                return default
-            return None
+            """Role-aware suggestion (see ui.params) or the declared default."""
+            pname = str(param.get("name", ""))
+            if pname in suggestions:
+                return suggestions[pname]
+            return param.get("default")
 
         # Create a widget for each param
         for param in entry.get("params", []):
@@ -1009,12 +1459,24 @@ class MainWindow(QMainWindow):
             if kind == "integer":
                 w = QSpinBox()
                 w.setRange(-10_000_000, 10_000_000)
-                w.setValue(default if default is not None else 0)
+                required_no_default = default is None and bool(param.get("required"))
+                w.setValue(default if default is not None else (1 if required_no_default else 0))
+                # Required numbers without a declared default start touched at
+                # a sane value, so the displayed value is what gets submitted.
+                w.setProperty("touched", bool(required_no_default))
+                w.valueChanged.connect(
+                    lambda _v, widget=w: widget.setProperty("touched", True)
+                )
             elif kind == "number":
                 w = QDoubleSpinBox()
                 w.setRange(-10_000_000.0, 10_000_000.0)
                 w.setValue(default if default is not None else 0.0)
                 w.setDecimals(4)
+                required_no_default = default is None and bool(param.get("required"))
+                w.setProperty("touched", bool(required_no_default))
+                w.valueChanged.connect(
+                    lambda _v, widget=w: widget.setProperty("touched", True)
+                )
             elif kind == "boolean":
                 w = QCheckBox()
                 w.setChecked(bool(default) if default is not None else False)
@@ -1028,16 +1490,24 @@ class MainWindow(QMainWindow):
             elif kind == "columns":
                 w = QLineEdit()
                 w.setPlaceholderText("Comma-separated column names (e.g. 'col1,col2')")
-                if default:
+                if isinstance(default, (list, tuple)):
+                    w.setText(", ".join(str(item) for item in default))
+                elif default:
                     w.setText(str(default))
                 w.setToolTip(description)
             elif kind == "column":
                 w = QComboBox()
+                optional = not bool(param.get("required", True))
+                if optional:
+                    # Blank first entry = "leave unset" (e.g. t-test 'other').
+                    w.addItem("")
                 w.addItems(column_names)
-                if default and default in column_names:
-                    w.setCurrentText(default)
-                elif column_names:
+                if default and str(default) in column_names:
+                    w.setCurrentText(str(default))
+                elif optional:
                     w.setCurrentIndex(0)
+                elif column_names:
+                    w.setCurrentIndex(0 if not optional else 1)
             elif kind == "mapping":
                 w = QLineEdit()
                 w.setPlaceholderText("old=new, old2=new2  (comma-separated)")
@@ -1052,13 +1522,23 @@ class MainWindow(QMainWindow):
                     w.setText(str(default))
                 w.setPlaceholderText(description or "")
 
+            # Accessible name/description for every control (checkboxes in
+            # particular previously had no text at all).
+            w.setAccessibleName(str(pname).replace("_", " ").title())
+            if description:
+                w.setAccessibleDescription(str(description))
+                if not w.toolTip():
+                    w.setToolTip(str(description))
+
             # The param name is tracked in the attr_name map
             setattr(self, attr_name, getattr(self, attr_name, {}) | {pname: w})
 
             # Add widget row to the container's layout
             row = QHBoxLayout()
-            label = QLabel(pname.title())
-            label.setFixedWidth(140)
+            required_mark = " *" if param.get("required") else ""
+            label = QLabel(f"{str(pname).replace('_', ' ').title()}{required_mark}")
+            label.setFixedWidth(170)
+            label.setBuddy(w)
             row.addWidget(label)
             row.addWidget(w, 1)
             row.setContentsMargins(0, 4, 0, 4)
@@ -1085,6 +1565,22 @@ class MainWindow(QMainWindow):
         # Enable the run button
         self.run_analysis_btn.setEnabled(True)
 
+    def _show_analysis_error(self, title: str, message: str) -> None:
+        """Show an analysis failure inline (no modal), keeping prior results."""
+        self.result_box.setPlainText(
+            f"Could not run {title}.\n\n{message}\n\n"
+            "Tip: check the options above, then press Run analysis again. "
+            "Nothing was changed."
+        )
+        if hasattr(self, "_diag_box"):
+            self._diag_box.setPlainText(message)
+            self._diag_box.setVisible(True)
+            if hasattr(self, "diag_label"):
+                self.diag_label.setVisible(True)
+        if hasattr(self, "_metrics_label"):
+            self._metrics_label.setText("")
+        self.statusBar().showMessage(f"{title} failed: {message}", 8000)
+
     def _on_run_analysis(self) -> None:
         """Run the selected analysis on the currently loaded DataFrame."""
         df = self.current_frame()
@@ -1092,38 +1588,115 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "No data", "Open a file first.")
             return
 
-        # Get the selected analysis code from the list widget
         item = self.analysis_list.currentItem()
         if not item:
             return
-        selected_name = item.data(Qt.UserRole)
+        selected_name = str(item.data(Qt.UserRole) or "")
         if not selected_name:
             return
+        if getattr(self, "_param_for_analysis", None) != selected_name:
+            self._build_parameter_widgets(selected_name)
 
-        # Collect parameters from the parameter widgets
+        # Collect parameters; blank fields are omitted so registry defaults
+        # apply (sending None used to abort e.g. proportion tests outright).
         params: dict[str, Any] = {}
-        for pname, w in self._param_widgets.items():
+        for pname, w in getattr(self, "_param_widgets", {}).items():
             if isinstance(w, QCheckBox):
                 params[pname] = bool(w.isChecked())
             elif isinstance(w, QComboBox):
-                t = w.currentText()
-                params[pname] = t if t.strip() else None
+                text = w.currentText().strip()
+                if text:
+                    params[pname] = text
             elif isinstance(w, QLineEdit):
-                t = w.text().strip()
-                params[pname] = t if t else None
-            elif isinstance(w, QDoubleSpinBox):
+                text = w.text().strip()
+                if text:
+                    params[pname] = text
+            elif isinstance(w, QDoubleSpinBox) and w.property("touched"):
                 params[pname] = float(w.value())
-            elif isinstance(w, QSpinBox):
+            elif isinstance(w, QSpinBox) and w.property("touched"):
                 params[pname] = int(w.value())
 
+        entries = list_analyses()
+        entry = next((e for e in entries if e.get("name") == selected_name), {})
+        title = str(entry.get("title") or selected_name)
         try:
             result = run_analysis(df, analysis_name=selected_name, params=params)
-            self._display_result(result)
-            self._last_analysis_result = result
-            self.run_analysis_btn.setEnabled(True)
-            self.save_report_btn.setEnabled(True)
         except Exception as exc:
-            QMessageBox.critical(self, "Analysis failed", str(exc))
+            self._show_analysis_error(title, str(exc))
+            return
+        self._display_result(result)
+        self._last_analysis_result = result
+        self._last_analysis_results = [result]
+        self.run_analysis_btn.setEnabled(True)
+        self.save_report_btn.setEnabled(True)
+
+    def _on_run_quick_profile(self) -> None:
+        """Run the safe descriptive batch; report each outcome, never abort."""
+        df = self.current_frame()
+        if df.empty:
+            QMessageBox.information(self, "No data", "Open a file first.")
+            return
+        self.statusBar().showMessage("Running quick profile...", 3000)
+        QApplication.processEvents()
+        try:
+            outcomes = run_quick_profile(df)
+        except Exception as exc:
+            self._show_analysis_error("Quick profile", str(exc))
+            return
+
+        lines: list[str] = []
+        diag_lines: list[str] = []
+        results: list[Any] = []
+        for outcome in outcomes:
+            name = str(outcome.get("analysis") or "")
+            status = outcome.get("status")
+            if status == "ok":
+                result = outcome["result"]
+                results.append(result)
+                lines.append(f"OK  {result.title}\n{result.narrative}")
+                for diag in result.diagnostics or []:
+                    diag_lines.append(f"[{name}] [{diag.code}] {diag.message}")
+            elif status == "skipped":
+                lines.append(f"--  {name}: skipped ({outcome.get('error')})")
+                diag_lines.append(f"[{name}] skipped: {outcome.get('error')}")
+            else:
+                lines.append(f"XX  {name}: {outcome.get('error')}")
+                diag_lines.append(f"[{name}] error: {outcome.get('error')}")
+        succeeded = sum(1 for item in outcomes if item.get("status") == "ok")
+        self.result_box.setPlainText(
+            f"Quick profile: {succeeded} of {len(outcomes)} analyses ran.\n\n"
+            + "\n\n".join(lines)
+        )
+        if hasattr(self, "_metrics_label"):
+            self._metrics_label.setText(
+                f"Quick profile: {succeeded} ran, "
+                f"{len(outcomes) - succeeded} skipped/failed"
+            )
+        if hasattr(self, "_diag_box"):
+            self._diag_box.setPlainText("\n".join(diag_lines))
+        self._last_analysis_results = results
+        self._last_analysis_result = results[0] if results else None
+        self.save_report_btn.setEnabled(bool(results))
+        if results:
+            # Show every quick-profile result's tables/charts, not just one.
+            from types import SimpleNamespace
+
+            all_tables = tuple(
+                table for result in results for table in (result.tables or ())
+            )
+            self._render_result_tables(SimpleNamespace(tables=all_tables))
+            charts: list[Any] = []
+            for result in results:
+                charts.extend(getattr(result, "charts", ()) or ())
+            self._render_charts(tuple(charts))
+            if diag_lines:
+                self._diag_box.setPlainText("\n".join(diag_lines))
+                self._diag_box.setVisible(True)
+                if hasattr(self, "diag_label"):
+                    self.diag_label.setVisible(True)
+        self.statusBar().showMessage(
+            f"Quick profile done: {succeeded}/{len(outcomes)} analyses ran.", 8000
+        )
 
     def _display_result(self, result: Any) -> None:
         """Display an AnalysisResult in the UI widgets."""
@@ -1146,6 +1719,11 @@ class MainWindow(QMainWindow):
         for key in metric_keys:
             if key in metrics:
                 metric_parts.append(f"{key.replace('_', ' ').title()}: {metrics[key]}")
+        if not metric_parts:
+            # Fall back to whatever headline metrics this analysis produced
+            # (p-values, R-squared, group counts...) instead of a blank line.
+            for key, value in list(metrics.items())[:6]:
+                metric_parts.append(f"{str(key).replace('_', ' ').title()}: {value}")
         if hasattr(self, "_metrics_label"):
             self._metrics_label.setText("  |  ".join(metric_parts) if metric_parts else "")
 
@@ -1162,6 +1740,10 @@ class MainWindow(QMainWindow):
             diag_parts.append(" ".join(parts))
         if hasattr(self, "_diag_box"):
             self._diag_box.setPlainText("\n".join(diag_parts) if diag_parts else "")
+            has_diags = bool(diag_parts)
+            self._diag_box.setVisible(has_diags)
+            if hasattr(self, "diag_label"):
+                self.diag_label.setVisible(has_diags)
 
         # Render tables if present
         self._render_result_tables(result)
@@ -1180,6 +1762,8 @@ class MainWindow(QMainWindow):
         tables = result.tables or ()
         if not tables:
             self.result_table_scroll.setVisible(False)
+            if hasattr(self, "result_table_label"):
+                self.result_table_label.setVisible(False)
             return
 
         MAX_ROWS = 200
@@ -1205,7 +1789,6 @@ class MainWindow(QMainWindow):
             qtable.setEditTriggers(QAbstractItemView.NoEditTriggers)
             qtable.setAlternatingRowColors(True)
             qtable.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-            qtable.horizontalHeader().setStretchLastSection(True)
             qtable.verticalHeader().setDefaultSectionSize(24)
 
             for r, row in enumerate(shown):
@@ -1227,6 +1810,8 @@ class MainWindow(QMainWindow):
 
         self.result_table_container_layout.addStretch(1)
         self.result_table_scroll.setVisible(True)
+        if hasattr(self, "result_table_label"):
+            self.result_table_label.setVisible(True)
 
     def _render_charts(self, charts: Any) -> None:
         """Render kernel ChartSpec charts as images on the Analyze page."""
@@ -1239,7 +1824,7 @@ class MainWindow(QMainWindow):
                 child.widget().deleteLater()
 
         rendered = 0
-        for chart in list(charts)[:4]:  # cap to keep the page responsive
+        for chart in list(charts)[:8]:  # cap to keep the page responsive
             try:
                 svg = render_chart(chart, width=560, height=300)
                 renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
@@ -1269,14 +1854,19 @@ class MainWindow(QMainWindow):
         self._charts_scroll.setVisible(rendered > 0)
 
     def _on_save_analysis_report(self) -> None:
-        """Save the last analysis result as a standalone HTML report."""
-        result = getattr(self, "_last_analysis_result", None)
-        if result is None:
+        """Save the last analysis (or quick-profile batch) as an HTML report."""
+        results = list(getattr(self, "_last_analysis_results", []) or [])
+        if not results:
+            result = getattr(self, "_last_analysis_result", None)
+            results = [result] if result is not None else []
+        if not results:
             QMessageBox.information(
                 self, "No result yet", "Run an analysis first, then choose 'Save report'."
             )
             return
-        suggested = f"data-studio-report-{result.kind}.html"
+        first = results[0]
+        suffix = "quick-profile" if len(results) > 1 else first.kind
+        suggested = f"data-studio-report-{suffix}.html"
         path, _ = QFileDialog.getSaveFileName(
             self, "Save analysis report", suggested,
             "HTML report (*.html);;All files (*)",
@@ -1285,10 +1875,10 @@ class MainWindow(QMainWindow):
             return
         try:
             write_html_report(
-                [result],
+                results,
                 path,
-                title=f"Data Studio report: {result.title}",
-                subtitle=f"{result.title} on the current table",
+                title=f"Data Studio report: {first.title}",
+                subtitle=f"{first.title} on the current table",
                 theme="light",
             )
         except Exception as exc:
@@ -1347,7 +1937,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 24)
         column, _ = heading(
-            "Save & share",
+            "Share",
             "Keep a copy of the current table, or copy a plain-English summary of it.",
         )
         layout.addLayout(column)
@@ -1358,7 +1948,11 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         for label, tip, action in [
             ("Save as CSV…", "Best for Excel and most tools", lambda: self.save_file(".csv")),
-            ("Save as Excel…", "Keeps everything in one workbook", lambda: self.save_file(".xlsx")),
+            (
+                "Save as Excel…",
+                "If your file opened with several tabs, all are saved",
+                lambda: self.save_file(".xlsx"),
+            ),
             ("Save as Parquet…", "Compact format for big data", lambda: self.save_file(".parquet")),
         ]:
             button = QPushButton(label)
@@ -1399,16 +1993,29 @@ class MainWindow(QMainWindow):
 
     def _load_path(self, path: Path) -> None:
         try:
-            frame = core.load_table(path)
+            workbook = core.load_workbook(path)
         except Exception as exc:  # show the real reason, in plain words
             QMessageBox.critical(self, "Could not open the file", str(exc))
             return
-        self.load_frame(frame, name=str(path), remember=True)
+        first_sheet = next(iter(workbook))
+        self.load_frame(
+            workbook[first_sheet],
+            name=str(path),
+            remember=True,
+            workbook=workbook,
+            sheet=first_sheet,
+        )
         self._remember_recent(str(path))
         self.show_page("table")
 
     def open_sample(self) -> None:
-        self.load_frame(core.SAMPLE, name="Sample data", remember=False)
+        self.load_frame(
+            core.SAMPLE,
+            name="Sample data",
+            remember=False,
+            workbook={"Sample data": core.SAMPLE},
+            sheet="Sample data",
+        )
         self.show_page("table")
 
     def save_file(self, suffix: str = "") -> None:
@@ -1418,32 +2025,61 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            core.save_table(self.current_frame(), path)
+            if Path(path).suffix.lower() in {".xlsx", ".xlsm"} and len(self._workbook) > 1:
+                self._stash_current_sheet()
+                core.save_workbook(self._workbook, path)
+                note = f" ({len(self._workbook)} tabs)"
+            else:
+                core.save_table(self.current_frame(), path)
+                note = ""
         except Exception as exc:
             QMessageBox.critical(self, "Could not save", str(exc))
             return
-        self.statusBar().showMessage(f"Saved {path}", 6000)
+        self.statusBar().showMessage(f"Saved {path}{note}", 6000)
 
     # cleaning actions ----------------------------------------------------
 
+    def _apply_clean_result(self, df: pd.DataFrame, n: int, done: str, nothing: str) -> None:
+        if not n:
+            self.statusBar().showMessage(nothing, 6000)
+            return
+        self.apply_change(df, done)
+
     def _fill_missing(self) -> None:
         df, n = core.fill_missing(self.current_frame())
-        self.apply_change(df, f"Filled {n} missing value(s)")
+        self._apply_clean_result(
+            df, n, f"Filled {n} missing value(s)", "Nothing to fill - no missing values."
+        )
 
     def _drop_duplicates(self) -> None:
         df, n = core.drop_duplicates(self.current_frame())
-        self.apply_change(df, f"Removed {n} duplicate row(s)")
+        self._apply_clean_result(
+            df, n, f"Removed {n} duplicate row(s)", "Nothing to remove - no duplicate rows."
+        )
 
     def _trim_text(self) -> None:
         df, n = core.trim_text(self.current_frame())
-        self.apply_change(df, f"Trimmed spaces in {n} cell(s)")
+        self._apply_clean_result(
+            df, n, f"Trimmed spaces in {n} cell(s)", "Nothing to trim - text looks tidy."
+        )
 
     def _to_numbers(self) -> None:
         df, n = core.to_numbers(self.current_frame())
-        self.apply_change(df, f"Converted {n} text column(s) to numbers")
+        self._apply_clean_result(
+            df,
+            n,
+            f"Converted {n} text column(s) to numbers",
+            "Nothing converted - no text columns look like numbers.",
+        )
 
     def clean_everything(self) -> None:
         df, steps = core.clean_all(self.current_frame())
+        if steps == ["Nothing needed fixing - the table looks tidy already"]:
+            self.statusBar().showMessage(
+                "Nothing needed fixing - the table looks tidy already.", 6000
+            )
+            self.show_page("clean")
+            return
         self.apply_change(df, "+".join(steps))
         self.show_page("clean")
 
@@ -1484,8 +2120,14 @@ class MainWindow(QMainWindow):
         ax.set_title(f"{kind}: {y if kind != 'Histogram' else x}")
         self.figure.tight_layout()
         self.canvas.draw()
+        self._chart_drawn = True
 
     def save_chart(self) -> None:
+        if not getattr(self, "_chart_drawn", False):
+            QMessageBox.information(
+                self, "No chart yet", "Press “Make the chart” first, then save it here."
+            )
+            return
         path, _ = QFileDialog.getSaveFileName(self, "Save chart", "chart.png", "PNG image (*.png)")
         if path:
             self.figure.savefig(path, dpi=150, bbox_inches="tight")
@@ -1528,48 +2170,59 @@ class MainWindow(QMainWindow):
 HELP_TEXT = """QUICK GUIDE
 ===========
 
+The header at the top always shows which file and tab you are working on,
+plus Undo and Save a copy. Shortcuts: Ctrl+O open, Ctrl+S save, Ctrl+Z undo,
+Ctrl+F search the table.
+
 1. Open your data
-   Home -> 'Open my file'. CSV, Excel, JSON and Parquet all work.
-   No file handy? Double-click the sample data - it is built in.
+   Start -> 'Open file…'. CSV, Excel, JSON and Parquet all work.
+   Excel files with several tabs open with every tab kept: use the 'Tab'
+   picker on Data to switch between them. Saving as Excel writes all
+   tabs back into one workbook. No file handy? Use the built-in sample.
 
 2. Look at it
-   'My table' shows every row. Click any cell to fix it by hand.
-   Amber cells are missing values. Use the search box to find things fast.
+   'Data' shows every row. Click any cell to fix it by hand - cell edits
+   are undoable too. Amber cells are missing values. Ctrl+F searches.
 
 3. Tidy it
-   'Clean' has one button per common problem:
+   'Prepare -> Quick clean' has one button per common problem:
      - Fill in missing values  (numbers get the median, text the most common)
      - Remove duplicate rows
      - Trim extra spaces
      - Convert text to numbers (e.g. '1,200' -> 1200)
    Or press 'Tidy everything for me' to do them all in one safe pass.
-   Ctrl+Z (or 'Undo last change') steps back one fix at a time.
+   If nothing needs fixing, it says so and changes nothing.
 
-   'Process' is for real data processing steps:
+   'Prepare -> All steps' is for real data processing:
       - Filter, cast, rename, select/drop columns, sort
       - Add calculated columns with expressions
       - Derive groups, split/join text, parse dates
       - Pivot/unpivot, sample, limit
-   Every process step can be undone with Ctrl+Z or 'Undo last change'.
+   Every change can be undone with Ctrl+Z or the Undo button in the header.
+   'Allowed values…' on Data restricts a column to a dropdown list.
 
-4. Chart it
-   'Charts' -> pick a type, pick columns, press 'Make the chart'.
-   'Save chart as image' exports a PNG you can drop into a report.
+4. Insights
+   'Insights -> Analyses' picks from 17 built-in analyses (summary stats,
+   tests, regression, time-series). Pick one on the left, check its options
+   on the right (sensible columns are already chosen), then Run analysis.
+   'Run quick profile' runs several safe descriptive analyses in one go and
+   lists anything your table cannot support, with the reason.
+   'Insights -> Charts' picks a chart type and columns; 'Make the chart'
+   draws it and 'Save chart as image…' exports a PNG.
+   Clean your data first for best results.
+   After a run, 'Save report as HTML…' writes a shareable report.
 
-5. Analyze it
-   'Analyze' picks from 17 built-in analyses (summary stats, tests, regression,
-   time-series). Clean your data first for best results.
-
-6. Keep it
-   'Save & share' saves CSV / Excel / Parquet copies, or copies a
+5. Keep it
+   'Share' saves CSV / Excel / Parquet copies, or copies a
    plain-English summary of the table to paste into an email or chat.
 
 COMMON QUESTIONS
 ================
 Does my original file change?  No - only the copy in this window changes.
                                Your file on disk is never overwritten.
-What if I make a mistake?      Ctrl+Z undoes the last fix, as far back as you like.
-Where did my file go?          Recent files are listed on the Home screen.
+What if I make a mistake?      Ctrl+Z undoes the last change - including
+                               cells you edited in the grid - per tab.
+Where did my file go?          Recent files are listed on the Start screen.
 It will not open my file        Make sure it is CSV/Excel/JSON/Parquet and not
                                password-protected. The error message says why.
 """
@@ -1577,6 +2230,7 @@ It will not open my file        Make sure it is CSV/Excel/JSON/Parquet and not
 
 def run() -> int:
     app = QApplication(sys.argv)
+    app.setFont(QFont("Segoe UI", 10))
     app.setApplicationName("Data Studio")
     app.setOrganizationName("Data Studio")
     window = MainWindow()

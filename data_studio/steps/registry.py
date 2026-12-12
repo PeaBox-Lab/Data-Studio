@@ -90,13 +90,19 @@ class StepParam:
             columns = tuple(str(item).strip() for item in value if str(item).strip())
             return columns
         if kind == "integer":
-            if isinstance(value, bool) or not isinstance(value, int):
+            if isinstance(value, bool):
                 raise StepError(f"Parameter {self.name!r} must be an integer.")
-            return value
+            if isinstance(value, int):
+                return value
+            if isinstance(value, float) and value.is_integer():
+                return int(value)
+            raise StepError(f"Parameter {self.name!r} must be an integer.")
         if kind == "number":
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            if isinstance(value, bool):
                 raise StepError(f"Parameter {self.name!r} must be a number.")
-            return float(value)
+            if isinstance(value, (int, float)):
+                return float(value)
+            raise StepError(f"Parameter {self.name!r} must be a number.")
         if kind == "boolean":
             if not isinstance(value, bool):
                 raise StepError(f"Parameter {self.name!r} must be true or false.")
@@ -177,7 +183,10 @@ class StepDefinition:
             raise StepError(f"Unknown parameter(s) for {self.name!r}: {', '.join(unknown)}.")
         resolved: dict[str, Any] = {}
         for param in self.params:
-            if param.name in params:
+            # ``null`` from a form/API client means "not supplied": fall back to
+            # the declared default for optional parameters instead of failing
+            # coercion (e.g. an untouched optional text field).
+            if param.name in params and params[param.name] is not None:
                 resolved[param.name] = param.coerce(params[param.name])
             elif param.required:
                 raise StepError(f"Missing required parameter {param.name!r} for {self.name!r}.")

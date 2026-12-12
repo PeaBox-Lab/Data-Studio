@@ -111,13 +111,74 @@ def excel_sheets(path: str | Path) -> list[str]:
         import pandas as pd
     except ImportError as exc:  # pragma: no cover - pandas is a core dependency
         raise RuntimeError("Reading Excel requires pandas.") from exc
+    engine = "openpyxl" if resolved.suffix.casefold() in {".xlsx", ".xlsm"} else None
     try:
-        with pd.ExcelFile(resolved, engine="openpyxl") as workbook:
+        with pd.ExcelFile(resolved, engine=engine) as workbook:
             return [str(name) for name in workbook.sheet_names]
     except ImportError as exc:
         raise RuntimeError(
             "Reading Excel requires the optional 'openpyxl' package: pip install openpyxl"
         ) from exc
+
+
+def excel_sheet_info(path: str | Path) -> list[dict[str, Any]]:
+    """Describe each worksheet: name, approximate rows/columns, and visibility.
+
+    Row/column counts come from workbook metadata when openpyxl can provide
+    them (cheap for large workbooks); otherwise they are ``None``.
+    """
+
+    resolved = Path(path).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"Excel file not found: {resolved}")
+    sheets = excel_sheets(resolved)
+    info: dict[str, dict[str, Any]] = {
+        name: {
+            "name": name,
+            "rows": None,
+            "columns": None,
+            "hidden": False,
+        }
+        for name in sheets
+    }
+    if resolved.suffix.casefold() in {".xlsx", ".xlsm"}:
+        try:
+            import openpyxl
+
+            workbook = openpyxl.load_workbook(
+                resolved, read_only=True, data_only=True
+            )
+            try:
+                for worksheet in workbook.worksheets:
+                    entry = info.get(str(worksheet.title))
+                    if entry is None:
+                        continue
+                    entry["hidden"] = worksheet.sheet_state != "visible"
+                    max_row = worksheet.max_row
+                    max_column = worksheet.max_column
+                    entry["rows"] = (
+                        max(0, int(max_row) - 1) if max_row else 0
+                    )
+                    entry["columns"] = int(max_column) if max_column else 0
+            finally:
+                workbook.close()
+        except ImportError as exc:
+            raise RuntimeError(
+                "Reading Excel requires the optional 'openpyxl' package: "
+                "pip install openpyxl"
+            ) from exc
+    return [info[name] for name in sheets]
+
+
+def read_excel_sheets(
+    engine: DuckDBEngine,
+    path: str | Path,
+    *,
+    name_prefix: str | None = None,
+) -> dict[str, DuckDBTable]:
+    """Read every worksheet in an Excel workbook as its own lazy table."""
+
+    return engine.from_excel_sheets(path, name_prefix=name_prefix)
 
 
 def read_source(
@@ -145,7 +206,8 @@ def read_source(
     csv_options:
         Explicit CSV dialect, or ``None`` to sniff.
     sheet_name:
-        Worksheet for Excel sources.
+        Worksheet for Excel sources (name or 0-based index). Use
+        :func:`read_excel_sheets` to import every tab of a workbook.
     table:
         Table name for DuckDB database sources.
     """
@@ -228,6 +290,8 @@ def describe_source(path: str | Path, *, sample_bytes: int = 64 * 1024) -> dict[
         payload["csv"] = sniff_csv(resolved).to_dict()
     elif fmt is SourceFormat.EXCEL:
         payload["sheets"] = excel_sheets(resolved)
+        payload["sheet_info"] = excel_sheet_info(resolved)
+        payload["sheet_count"] = len(payload["sheets"])
     return payload
 
 
@@ -236,7 +300,9 @@ __all__ = [
     "SourceError",
     "SourceReader",
     "describe_source",
+    "excel_sheet_info",
     "excel_sheets",
+    "read_excel_sheets",
     "read_source",
     "register_source",
     "source_reader",

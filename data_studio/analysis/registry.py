@@ -15,7 +15,7 @@ from typing import Any
 from ..engine.duckdb_engine import DuckDBTable
 from ..kernel.provenance import Provenance
 from ..kernel.results import AnalysisResult
-from ..steps.registry import StepParam
+from ..steps.registry import StepError, StepParam
 
 
 class AnalysisError(ValueError):
@@ -105,8 +105,13 @@ class AnalysisDefinition:
             )
         resolved: dict[str, Any] = {}
         for param in self.params:
-            if param.name in params:
-                resolved[param.name] = param.coerce(params[param.name])
+            # ``null`` means "not supplied" (forms send it for untouched
+            # optional fields); use the default rather than failing coercion.
+            if param.name in params and params[param.name] is not None:
+                try:
+                    resolved[param.name] = param.coerce(params[param.name])
+                except StepError as exc:
+                    raise AnalysisError(str(exc)) from exc
             elif param.required:
                 raise AnalysisError(
                     f"Missing required parameter {param.name!r} for {self.name!r}."
@@ -184,6 +189,62 @@ class AnalysisRegistry:
         params: Mapping[str, Any] | None = None,
     ) -> AnalysisResult:
         return self.get(analysis).execute(context, params)
+
+    def run_many(
+        self,
+        context: AnalysisContext,
+        requests: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Run several analyses, keeping partial failures instead of aborting.
+
+        Each request is ``{"analysis": name, "params": {...}}``. Returns one
+        entry per request: ``{"analysis", "status": "ok", "result"}`` or
+        ``{"analysis", "status": "error", "error"}`` — so a batch profile can
+        show nine answers and one explained refusal rather than no answers.
+        """
+
+        outcomes: list[dict[str, Any]] = []
+        for request in requests:
+            if not isinstance(request, Mapping):
+                outcomes.append(
+                    {
+                        "analysis": None,
+                        "status": "error",
+                        "error": "Each batch request must be an object.",
+                    }
+                )
+                continue
+            name = request.get("analysis")
+            params = request.get("params") or {}
+            if not isinstance(name, str) or not name.strip():
+                outcomes.append(
+                    {
+                        "analysis": name if isinstance(name, str) else None,
+                        "status": "error",
+                        "error": "Each batch request needs an 'analysis' name.",
+                    }
+                )
+                continue
+            if not isinstance(params, Mapping):
+                outcomes.append(
+                    {
+                        "analysis": name,
+                        "status": "error",
+                        "error": "Batch 'params' must be an object.",
+                    }
+                )
+                continue
+            try:
+                result = self.run(name, context, params)
+            except Exception as exc:  # keep going: one bad option must not lose the rest
+                outcomes.append(
+                    {"analysis": name, "status": "error", "error": str(exc)}
+                )
+            else:
+                outcomes.append(
+                    {"analysis": name, "status": "ok", "result": result}
+                )
+        return outcomes
 
     def catalog(self) -> list[dict[str, Any]]:
         definitions = sorted(

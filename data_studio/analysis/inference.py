@@ -573,6 +573,10 @@ def anova(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisResult
         raise AnalysisError("ANOVA needs at least two non-missing groups.")
     if any(sample.size < 2 for sample in samples):
         raise AnalysisError("Every group needs at least two observations.")
+    # Tukey HSD enumerates every pair (243 groups = 29k comparisons) and a
+    # Shapiro test per group is meaningless noise at that scale; both are
+    # skipped above 25 groups instead of freezing the caller.
+    run_posthoc = posthoc and len(samples) <= 25
 
     result_test = stats.f_oneway(*samples)
     statistic = float(result_test.statistic)
@@ -645,12 +649,23 @@ def anova(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisResult
     variance = _diagnose_equal_variance(samples)
     if variance is not None:
         diagnostics.append(variance)
-    for name, sample in zip(labels, samples, strict=True):
-        normality = _diagnose_normality(sample, repr(name))
-        if normality is not None:
-            diagnostics.append(normality)
+    if len(samples) <= 20:
+        for name, sample in zip(labels, samples, strict=True):
+            normality = _diagnose_normality(sample, repr(name))
+            if normality is not None:
+                diagnostics.append(normality)
+    elif len(samples) > 25:
+        diagnostics.append(
+            Diagnostic.info(
+                "many_groups_checks_skipped",
+                f"Per-group normality checks and Tukey HSD were skipped for "
+                f"{len(samples)} groups; they would be slow and hard to read. "
+                "Aggregate to fewer groups (e.g. top categories) to enable them.",
+                groups=len(samples),
+            )
+        )
 
-    if posthoc and len(samples) >= 2:
+    if run_posthoc and len(samples) >= 2:
         try:
             tukey = stats.tukey_hsd(*samples)
             interval = tukey.confidence_interval(confidence_level=confidence)
@@ -747,6 +762,18 @@ def chi_square(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisR
     column_values = sorted(frame[column_name].unique(), key=sort_key)
     if len(row_values) < 2 or len(column_values) < 2:
         raise AnalysisError("Chi-square needs at least two rows and two columns.")
+    # A 243 x 49,154 table has ~12M cells: building/testing it is slow and the
+    # result is uninterpretable (almost every expected count is far below 5).
+    # Refuse early with guidance instead of hanging or exhausting memory.
+    max_cells = 262_144
+    if len(row_values) * len(column_values) > max_cells:
+        raise AnalysisError(
+            f"Chi-square would need a {len(row_values)} x {len(column_values)} "
+            f"table ({len(row_values) * len(column_values):,} cells), which is too "
+            "large to interpret. Group rare values into fewer categories first "
+            "(e.g. keep the most frequent values with a group_aggregate step), "
+            "then re-run."
+        )
     observed = (
         pd.crosstab(frame[row_name], frame[column_name])
         .reindex(index=row_values, columns=column_values, fill_value=0)
@@ -1472,14 +1499,32 @@ def logistic_regression(
     for value in raw_response:
         if isinstance(value, (bool, np.bool_)):
             encoded.append(1.0 if bool(value) else 0.0)
-        else:
+            continue
+        if isinstance(value, str) and value.strip().casefold() in {
+            "true",
+            "false",
+            "t",
+            "f",
+            "yes",
+            "no",
+        }:
+            encoded.append(
+                1.0 if value.strip().casefold() in {"true", "t", "yes"} else 0.0
+            )
+            continue
+        try:
             number = float(value)
-            if number not in (0.0, 1.0):
-                raise AnalysisError(
-                    "The response must be binary: 0/1 or true/false. "
-                    f"Found {value!r}."
-                )
-            encoded.append(number)
+        except (TypeError, ValueError) as exc:
+            raise AnalysisError(
+                "The response must be binary: 0/1 or true/false. "
+                f"Found {value!r}."
+            ) from exc
+        if number not in (0.0, 1.0):
+            raise AnalysisError(
+                "The response must be binary: 0/1 or true/false. "
+                f"Found {value!r}."
+            )
+        encoded.append(number)
     y = np.asarray(encoded, dtype=float)
     if y.min() == y.max():
         raise AnalysisError("The response has only one class.")
@@ -1715,6 +1760,13 @@ def pairwise_tests(
     labels, samples = _grouped_samples(table, value, group)
     if len(samples) < 2:
         raise AnalysisError("Pairwise tests need at least two non-missing groups.")
+    if len(samples) > 30:
+        pairs = len(samples) * (len(samples) - 1) // 2
+        raise AnalysisError(
+            f"Pairwise tests over {len(samples)} groups would run {pairs:,} "
+            "comparisons. Aggregate to at most 30 groups first (e.g. keep the "
+            "most frequent categories), then re-run."
+        )
 
     pairs: list[tuple[int, int, dict[str, Any]]] = []
     for first in range(len(samples)):

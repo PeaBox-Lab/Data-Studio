@@ -1,0 +1,57 @@
+# Data Studio revamp roadmap — simple, clean, usable (2026-12-12)
+
+Built from a three-agent audit (desktop UI, web workspace, personas/use-cases).
+Retention rule: **no capability is deleted.** Simplification = fewer top-level
+places, progressive disclosure, one consistent vocabulary, and cross-surface
+handoffs instead of dead ends. Every catalogue item (17 analyses, 32 registry
+steps — 30 in the desktop, join/union being project-only with an in-app
+handoff note) keeps a generated form on every surface that claims it.
+
+## Personas (who we are designing for)
+
+1. **Maya, ops manager (desktop):** monthly multi-tab workbook → tidy → chart → send back as Excel, untrained, <10 min.
+2. **Sasha, statistician (web):** defensible tests/regressions, saved analyses with schedules and HTML reports.
+3. **Tomás, BI lead (web dashboards):** semantic model + calendar + YoY tiles, daily refresh for leadership.
+4. **Priya, data engineer (CLI/API):** headless nightly pipeline, batch analyses, script export, bundles.
+5. **Omar, ML owner (web/CLI):** experiments, leaderboard, model cards, PSI drift checks.
+6. **Lena, Excel power user (web Prepare/Pivot):** formula bar, pivots, conditional formatting → reproducible project.
+
+## Target information architecture (same labels on both shells)
+
+Desktop: **Start · Data · Prepare · Insights · Share** (5 pages, down from 7)
+with a persistent context header (current file/tab, quality chips, Undo, Save).
+Web: **Home · Data · Prepare · Analyze · Dashboards · Library** (6 views, down
+from 9) with a global Dataset + Source(Cleaned/Raw) context bar; Pivot and
+Experiments become Analyze tabs, Saved+Export+Publish become Library tabs.
+
+## Iterations
+
+| Iter | Scope | Status |
+|---|---|---|
+| R0 | Freeze: parity inventory (17 analyses / 32 steps / 45 CLI / 67 API routes), fix doc drift (“5 vs 7 screens”), decide `.xls`/`openpyxl` dependency | Inventory in `docs/AUDIT_2026-12-12.md` + scripts below; deps decision in R5 |
+| R1 | Desktop revamp: 5-page IA, global header, Prepare = Quick clean + All steps, Insights = Analyses + Charts, master–detail + scrolling (fixes clipped pages), searchable/grouped catalogues, cell-edit undo integrity, accessibility basics (buddies, names, shortcuts), submit-only-touched params, quick-profile shows all tables/charts | **Done** (screenshots: `docs/screenshots/after-desktop-*.png`, tests: `tests/test_ui_revamp.py`) |
+| R1w | Web Phase-1 safe restyle: dark-format selector fix, nav grouping labels, aria fixes (step arrows, slicer chips, table scope/caption, chart role), toast dismiss + reduced motion, token-aware downloads (real bug: raw `fetch` bypassed the API token) | **Done** (screenshots: `docs/screenshots/web-*.png`) |
+| R2 | Web IA regroup 9→6, results-tabs everywhere, dashboard Filters drawer, full-page dashboard builder with dirty guard, replace `prompt()/confirm()`, hash routing + focus management, per-panel busy states, preview-limit disclosure | Next |
+| R3 | Parity closure: desktop↔project bridge or explicit handoffs (join/union, saved analyses, dashboards), CLI `analyze-many`/`formula-check`, API workbook export, surface publish/script/plugins in web Library | Next |
+| R4 | Productise: single SemVer, locked deps, CI (pytest+ruff+mypy+offscreen Qt tests), installers | Later |
+| R5 | Depth (only after R1–R4 hold): worker threads/streaming grid for >250k rows in desktop, survey/survival/mixed models, background job queue | Gated backlog |
+
+## Acceptance criteria (per iteration)
+
+- Persona script P1 passes in the desktop app: open 3-tab workbook → switch
+  tabs → quick clean (no-op safe) → quick profile → chart → save Excel with
+  all tabs; Ctrl+Z undoes a cell edit.
+- No catalogue item disappears: parity test enumerates analyses/steps and the
+  desktop lists still show 17 analyses / 30 steps (join/union remain
+  project-only with an explanatory handoff note).
+- `pytest` green, ruff clean; screenshots saved under `docs/screenshots/`
+  (before/after per page) and reviewed.
+- Web: all existing API flows unchanged (ids/payloads untouched in R1w);
+  accessibility static-audit test still passes.
+
+## QA gates (every iteration)
+
+pytest + ruff; statistical reference fixtures unchanged unless the iteration
+touches statistics; surface-parity counts; customers-100k regression file
+(quick profile 5 OK + explained skips, ANOVA-by-Country ≤2s, chi-square
+refusal instant); bundle tamper + token-auth tests; screenshot review.

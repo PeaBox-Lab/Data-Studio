@@ -44,6 +44,7 @@ from ..dashboard import (
 )
 from ..engine.duckdb_engine import EngineError
 from ..formats import FormatError, FormatRule, load_formats, save_formats
+from ..io.readers import describe_source
 from ..kernel.chart_render import DEFAULT_HEIGHT, DEFAULT_WIDTH, render_chart
 from ..kernel.spec import ChartSpec
 from ..ml import (
@@ -364,18 +365,42 @@ def create_app(
         dataset_id: str | None = Query(None),
         format: str | None = Query(None),
         replace: bool = Query(False),
+        sheet: str | None = Query(
+            None, description="Excel worksheet name (or index) to import."
+        ),
+        all_sheets: bool = Query(
+            False, description="Import every Excel tab as its own dataset."
+        ),
     ) -> dict[str, Any]:
         data = await request.body()
         if not data:
             raise HTTPException(status_code=400, detail="The request body is empty.")
-        entry = project().add_dataset_bytes(
+        sheet_name: str | int = sheet if sheet is not None else 0
+        if isinstance(sheet, str) and sheet.isdigit():
+            sheet_name = int(sheet)
+        result = project().add_dataset_bytes(
             data,
             filename,
             dataset_id=dataset_id,
             source_format=format,
+            sheet_name=sheet_name,
             replace=replace,
+            all_sheets=all_sheets,
         )
-        return entry.to_dict()
+        if isinstance(result, list):
+            return {"datasets": [entry.to_dict() for entry in result]}
+        return result.to_dict()
+
+    @app.get("/api/v1/datasets/describe-source", tags=["datasets"])
+    def describe_dataset_source(
+        path: str = Query(..., description="Absolute path to a source file."),
+    ) -> dict[str, Any]:
+        """Describe a file (format, CSV dialect, Excel sheets) before import."""
+
+        resolved = Path(path).expanduser()
+        if not resolved.is_absolute():
+            raise ValueError("'path' must be an absolute path.")
+        return describe_source(resolved)
 
     @app.delete("/api/v1/datasets/{dataset_id}", tags=["datasets"])
     def remove_dataset(dataset_id: str) -> dict[str, Any]:
@@ -747,6 +772,62 @@ def create_app(
             bool(payload.get("use_pipeline", True)),
         )
         return DEFAULT_ANALYSIS_REGISTRY.run(name, context, params).to_dict()
+
+    @app.post("/api/v1/analyses/batch", tags=["analyses"])
+    def run_analyses_batch(payload: dict[str, Any]) -> dict[str, Any]:
+        """Run several analyses; one failure does not abort the others.
+
+        Body: ``{"analyses": [{"analysis": name, "params": {...}}, ...],
+        "dataset": ..., "use_pipeline": true}``. Per-analysis dataset overrides
+        inside each entry are honoured. Returns per-entry ``ok``/``error``.
+        """
+
+        raw = payload.get("analyses")
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("'analyses' must be a non-empty list of requests.")
+        default_context = analysis_context(
+            parse_requested_dataset(payload),
+            bool(payload.get("use_pipeline", True)),
+        )
+        results: list[dict[str, Any]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                results.append(
+                    {"analysis": None, "status": "error", "error": "Request must be an object."}
+                )
+                continue
+            name = entry.get("analysis")
+            # Per-entry dataset/use_pipeline overrides get their own context.
+            if "dataset" in entry or "use_pipeline" in entry:
+                try:
+                    context = analysis_context(
+                        parse_requested_dataset(entry),
+                        bool(entry.get("use_pipeline", payload.get("use_pipeline", True))),
+                    )
+                except Exception as exc:
+                    results.append(
+                        {"analysis": name, "status": "error", "error": str(exc)}
+                    )
+                    continue
+            else:
+                context = default_context
+            outcome = DEFAULT_ANALYSIS_REGISTRY.run_many(context, [entry])[0]
+            if outcome["status"] == "ok":
+                results.append(
+                    {
+                        "analysis": outcome["analysis"],
+                        "status": "ok",
+                        "result": outcome["result"].to_dict(),
+                    }
+                )
+            else:
+                results.append(outcome)
+        succeeded = sum(1 for item in results if item["status"] == "ok")
+        return {
+            "results": results,
+            "succeeded": succeeded,
+            "failed": len(results) - succeeded,
+        }
 
     # -- saved analyses ----------------------------------------------------
 

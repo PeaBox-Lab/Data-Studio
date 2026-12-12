@@ -142,6 +142,33 @@ def _frame_fingerprint(frame: pd.DataFrame) -> str:
     return "sha256:" + digest.hexdigest()
 
 
+def _clean_frame_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    """Make column labels unique strings without changing the data.
+
+    Excel headers can be numbers or blank; pandas keeps those labels as-is.
+    DuckDB identifiers are strings, so normalise here and de-duplicate
+    case-insensitively (``A``, ``a`` and ``A_2`` after conversion).
+    """
+
+    if len(frame.columns) == 0:
+        return frame
+    taken: set[str] = set()
+    names: list[str] = []
+    for position, column in enumerate(frame.columns):
+        base = str(column).strip() or f"column_{position + 1}"
+        candidate = base
+        counter = 2
+        while candidate.casefold() in taken:
+            candidate = f"{base}_{counter}"
+            counter += 1
+        taken.add(candidate.casefold())
+        names.append(candidate)
+    if names != [str(column) for column in frame.columns]:
+        frame = frame.copy()
+        frame.columns = names
+    return frame
+
+
 def _arrow_fingerprint(table: pa.Table) -> str:
     sink = pa.BufferOutputStream()
     with pa.ipc.new_stream(sink, table.schema) as writer:
@@ -418,11 +445,98 @@ class DuckDBEngine:
         name: str | None = None,
         sheet_name: str | int | None = 0,
     ) -> DuckDBTable:
+        """Read one worksheet as a lazy table.
+
+        ``sheet_name`` must name a single sheet (name or 0-based index). Passing
+        ``None`` or a list is rejected with guidance instead of failing deep in
+        pandas; use :meth:`from_excel_sheets` to read every tab.
+        """
+
         resolved = Path(path).resolve()
         if not resolved.is_file():
             raise FileNotFoundError(f"Excel file not found: {resolved}")
-        frame = pd.read_excel(resolved, sheet_name=sheet_name)
+        if isinstance(sheet_name, bool) or sheet_name is None or isinstance(
+            sheet_name, (list, tuple, dict, set)
+        ):
+            raise ValueError(
+                "from_excel reads one sheet at a time: pass a sheet name or index, "
+                "or use from_excel_sheets() to read every tab."
+            )
+        frame = self._read_excel_frame(resolved, sheet_name)
         return self.from_pandas(frame, name=name or resolved.stem, path=resolved)
+
+    def from_excel_sheets(
+        self,
+        path: str | Path,
+        *,
+        name_prefix: str | None = None,
+    ) -> dict[str, DuckDBTable]:
+        """Read every worksheet in a workbook, keyed by sheet name.
+
+        Sheets with no columns at all (completely empty tabs) are skipped: they
+        cannot become a table. Table names are ``"<prefix>__<sheet>"``.
+        """
+
+        resolved = Path(path).resolve()
+        if not resolved.is_file():
+            raise FileNotFoundError(f"Excel file not found: {resolved}")
+        prefix = name_prefix or resolved.stem
+        frames = self._read_excel_frames(resolved, sheet_name=None)
+        tables: dict[str, DuckDBTable] = {}
+        for sheet, frame in frames.items():
+            if frame is None or len(frame.columns) == 0:
+                continue
+            tables[str(sheet)] = self.from_pandas(
+                frame, name=f"{prefix}__{sheet}", path=resolved
+            )
+        if not tables:
+            raise EngineError(
+                f"No readable sheets with columns were found in {resolved.name!r}."
+            )
+        return tables
+
+    @staticmethod
+    def _excel_engine(path: Path) -> str | None:
+        return "openpyxl" if path.suffix.casefold() in {".xlsx", ".xlsm"} else None
+
+    def _read_excel_frame(
+        self, path: Path, sheet_name: str | int | None
+    ) -> pd.DataFrame:
+        frames = self._read_excel_frames(path, sheet_name=sheet_name)
+        if isinstance(frames, dict):  # pragma: no cover - guarded by callers
+            raise EngineError("Expected a single worksheet but read several.")
+        return frames
+
+    def _read_excel_frames(
+        self, path: Path, sheet_name: str | int | None
+    ) -> pd.DataFrame | dict[str, pd.DataFrame]:
+        try:
+            frame = pd.read_excel(
+                path, sheet_name=sheet_name, engine=self._excel_engine(path)
+            )
+        except ImportError as exc:
+            hint = (
+                "Reading .xlsx files requires the optional 'openpyxl' package: "
+                "pip install openpyxl"
+                if path.suffix.casefold() in {".xlsx", ".xlsm"}
+                else "Reading legacy .xls files requires the optional 'xlrd' package: "
+                "pip install xlrd"
+            )
+            raise EngineError(hint) from exc
+        except Exception as exc:
+            available = ""
+            try:
+                with pd.ExcelFile(path, engine=self._excel_engine(path)) as book:
+                    available = ", ".join(str(name) for name in book.sheet_names)
+            except Exception:
+                available = ""
+            detail = f" (available sheets: {available})" if available else ""
+            raise EngineError(
+                f"Could not read sheet {sheet_name!r} from {path.name!r}{detail}: {exc}"
+            ) from exc
+        if isinstance(frame, dict):
+            return {str(k): _clean_frame_columns(v) for k, v in frame.items()}
+        return _clean_frame_columns(frame)
 
     def from_pandas(
         self,

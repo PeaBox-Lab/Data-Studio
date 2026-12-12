@@ -3,6 +3,10 @@
 Takes a pandas DataFrame, registers it with a DuckDBEngine, creates an
 AnalysisContext, runs a DEFAULT_ANALYSIS_REGISTRY analysis, and returns
 an AnalysisResult with plain-language narrative, metrics, and diagnostics.
+
+Also provides ``run_quick_profile``: a batch of safe descriptive analyses
+chosen from the table's actual columns, where each analysis succeeds or is
+reported with a reason instead of aborting the batch.
 """
 
 from __future__ import annotations
@@ -15,6 +19,17 @@ import pandas as pd
 from ..analysis import DEFAULT_ANALYSIS_REGISTRY
 from ..analysis.registry import AnalysisContext, AnalysisResult
 from ..engine.duckdb_engine import DuckDBEngine
+from .params import inspect_columns, suggest_params
+
+
+def _context_for(engine: DuckDBEngine, df: pd.DataFrame) -> AnalysisContext:
+    dataset_name = getattr(df, "name", None) or "analysis"
+    return AnalysisContext(
+        dataset=str(dataset_name),
+        table=engine.from_pandas(df),
+        step_ids=(),
+        engine="duckdb",
+    )
 
 
 def run_analysis(
@@ -31,29 +46,157 @@ def run_analysis(
         df: The pandas DataFrame to analyze.
         analysis_name: Name of the analysis to run (defaults to 'descriptive_stats').
         params: Optional mapping of StepParam name -> value (e.g. column, limit, etc.).
+            ``None`` values are treated as "use the default".
 
     Returns:
         An AnalysisResult containing metrics, narrative, diagnostics, and result tables.
     """
-    # Create a fresh DuckDB engine in memory and register the DataFrame as a virtual table
     engine = DuckDBEngine(database=":memory:")
     try:
-        table = engine.from_pandas(df)
-        # Use the DataFrame's name if available, otherwise a default
-        dataset_name = getattr(df, "name", None) or "analysis"
-        context = AnalysisContext(
-            dataset=dataset_name,
-            table=table,
-            step_ids=(),
-            engine="duckdb",
-        )
+        context = _context_for(engine, df)
         result = DEFAULT_ANALYSIS_REGISTRY.run(
             analysis_name or "descriptive_stats", context, params
         )
     finally:
         engine.close()
-
     return result
+
+
+def _catalog_entry(name: str) -> dict[str, Any]:
+    for entry in DEFAULT_ANALYSIS_REGISTRY.catalog():
+        if entry["name"] == name:
+            return entry
+    raise KeyError(name)  # pragma: no cover - names below are registered
+
+
+def quick_profile_plan(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """Plan a descriptive batch profile for this table.
+
+    Returns entries ``{"analysis", "params"}`` to run, or
+    ``{"analysis", "skip": reason}`` when the table cannot support that
+    analysis (e.g. correlation with fewer than two numeric columns).
+    """
+
+    profile = inspect_columns(df)
+
+    def suggested(name: str) -> dict[str, Any]:
+        entry = _catalog_entry(name)
+        return suggest_params(
+            entry["params"], profile, analysis_name=name
+        )
+
+    plan: list[dict[str, Any]] = []
+
+    if profile.numeric:
+        plan.append({"analysis": "descriptive_stats", "params": suggested("descriptive_stats")})
+    else:
+        plan.append(
+            {
+                "analysis": "descriptive_stats",
+                "skip": "No numeric columns to summarise.",
+            }
+        )
+
+    plan.append(
+        {"analysis": "quality_profile", "params": suggested("quality_profile")}
+    )
+
+    if profile.categoricals:
+        plan.append({"analysis": "value_counts", "params": suggested("value_counts")})
+    else:
+        plan.append(
+            {
+                "analysis": "value_counts",
+                "skip": "No low-cardinality text column to count.",
+            }
+        )
+
+    numeric_pool = profile.measures or profile.numeric
+    if len(numeric_pool) >= 2:
+        plan.append({"analysis": "correlation", "params": suggested("correlation")})
+    else:
+        plan.append(
+            {
+                "analysis": "correlation",
+                "skip": "Correlation needs at least two numeric columns.",
+            }
+        )
+
+    if len(profile.categoricals) >= 2:
+        plan.append({"analysis": "crosstab", "params": suggested("crosstab")})
+    else:
+        plan.append(
+            {
+                "analysis": "crosstab",
+                "skip": "Crosstab needs two category columns with few distinct values.",
+            }
+        )
+
+    time_column = profile.dates[0] if profile.dates else None
+    value_column = next(
+        (name for name in (*profile.measures, *profile.numeric) if name != time_column),
+        None,
+    )
+    if time_column and value_column:
+        plan.append(
+            {
+                "analysis": "time_series_summary",
+                "params": {"time": time_column, "value": value_column},
+            }
+        )
+    else:
+        plan.append(
+            {
+                "analysis": "time_series_summary",
+                "skip": "Needs a date column plus a numeric column.",
+            }
+        )
+    return plan
+
+
+def run_quick_profile(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """Run the quick-profile plan; failures are reported, never raised.
+
+    Each outcome is ``{"analysis", "status", "result"|"error"}`` with status
+    ``"ok"``, ``"error"`` or ``"skipped"``.
+    """
+
+    plan = quick_profile_plan(df)
+    runnable = [item for item in plan if "skip" not in item]
+    engine = DuckDBEngine(database=":memory:")
+    try:
+        context = _context_for(engine, df)
+        outcomes = DEFAULT_ANALYSIS_REGISTRY.run_many(
+            context,
+            [
+                {"analysis": item["analysis"], "params": item["params"]}
+                for item in runnable
+            ],
+        )
+    finally:
+        engine.close()
+
+    by_analysis = {outcome["analysis"]: outcome for outcome in outcomes}
+    results: list[dict[str, Any]] = []
+    for item in plan:
+        name = item["analysis"]
+        if "skip" in item:
+            results.append(
+                {"analysis": name, "params": {}, "status": "skipped", "error": item["skip"]}
+            )
+            continue
+        outcome = by_analysis[name]
+        entry: dict[str, Any] = {
+            "analysis": name,
+            "params": item["params"],
+            "status": outcome["status"],
+        }
+        if outcome["status"] == "ok":
+            entry["result"] = outcome["result"]
+        else:
+            entry["error"] = outcome["error"]
+        results.append(entry)
+    return results
 
 
 def list_analyses() -> list[dict[str, Any]]:
@@ -87,5 +230,7 @@ def list_analyses() -> list[dict[str, Any]]:
 
 __all__ = [
     "list_analyses",
+    "quick_profile_plan",
     "run_analysis",
+    "run_quick_profile",
 ]

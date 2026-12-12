@@ -152,6 +152,76 @@ def write_table(
     return resolved
 
 
+_BAD_SHEET_CHARS = set("[]:*?/\\")
+
+
+def _safe_sheet_name(value: str, taken: set[str]) -> str:
+    """Return a legal, unique Excel sheet name (max 31 chars)."""
+
+    cleaned = "".join("_" if char in _BAD_SHEET_CHARS else char for char in str(value))
+    cleaned = cleaned.strip().strip("'") or "Sheet"
+    candidate = cleaned[:31]
+    counter = 2
+    stem = candidate
+    while candidate.casefold() in taken:
+        suffix = f"_{counter}"
+        candidate = f"{stem[: 31 - len(suffix)]}{suffix}"
+        counter += 1
+    taken.add(candidate.casefold())
+    return candidate
+
+
+def write_workbook(
+    engine: DuckDBEngine,
+    tables: dict[str, DuckDBTable],
+    path: str | Path,
+    *,
+    overwrite: bool = True,
+) -> Path:
+    """Write several lazy tables to one Excel workbook, one sheet per table.
+
+    Sheet names are the mapping keys, sanitised to Excel's rules (forbidden
+    characters replaced, 31-character limit, de-duplicated). The file is
+    written atomically like every other export.
+    """
+
+    if not tables:
+        raise ValueError("At least one table is required to write a workbook.")
+    resolved = Path(path).resolve()
+    if resolved.suffix.casefold() not in {".xlsx", ".xlsm"}:
+        raise ValueError("A workbook destination must end in .xlsx or .xlsm.")
+    if resolved.exists() and not overwrite:
+        raise FileExistsError(f"Destination already exists: {resolved}")
+    if resolved.exists() and resolved.is_dir():
+        raise IsADirectoryError(f"Destination is a directory: {resolved}")
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{resolved.stem}-",
+        suffix=f".tmp{resolved.suffix.casefold()}",
+        dir=resolved.parent,
+    )
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    try:
+        taken: set[str] = set()
+        try:
+            with pd.ExcelWriter(temporary, engine="openpyxl") as writer:
+                for label, table in tables.items():
+                    sheet = _safe_sheet_name(str(label), taken)
+                    table.to_pandas().to_excel(writer, sheet_name=sheet, index=False)
+        except ImportError as exc:
+            raise RuntimeError(
+                "Writing Excel requires the optional 'openpyxl' package: "
+                "pip install openpyxl"
+            ) from exc
+        os.replace(temporary, resolved)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return resolved
+
+
 def _write_with_writer(
     engine: DuckDBEngine,
     table: DuckDBTable,
@@ -241,5 +311,6 @@ __all__ = [
     "register_writer",
     "write_records",
     "write_table",
+    "write_workbook",
     "writer_for",
 ]

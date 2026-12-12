@@ -18,16 +18,18 @@ python -m data_studio.ui
 
 | Screen | What it does |
 |---|---|
-| Home | Open your file (CSV / Excel / JSON / Parquet), or try the built-in sample |
-| My table | See and search your data. Click any cell to fix it. Amber = missing |
-| Clean | One-click fixes: fill gaps, drop duplicates, trim spaces, text-to-numbers |
-| Charts | Bar, line, scatter or histogram from any two columns. Save as PNG |
-| Save & share | Save CSV / Excel / Parquet copies, or copy a plain-English summary |
+| Start | Open your file (CSV / Excel / JSON / Parquet), or try the built-in sample |
+| Data | See and search your data. Click any cell to fix it (undoable). Amber = missing. Excel files use the **Tab** picker to switch worksheets |
+| Prepare | Quick clean (fill gaps, dedupe, trim, text-to-numbers) plus **All steps**: filter, cast, rename, calculate, pivot, dates… |
+| Insights | 17 built-in analyses with sensible column choices already filled in, **Run quick profile** for several at once, and a chart builder (bar/line/scatter/histogram → PNG) |
+| Share | Save CSV / Excel / Parquet copies (Excel keeps every tab), or copy a summary |
 
 ## Good to know
 
+- **Several Excel tabs?** Opening the workbook keeps every tab — switch with the Tab picker on Data, and Save as Excel writes them all back. In projects, each tab becomes its own dataset (`data-studio add-dataset … --all-sheets`).
 - **Your original file is never overwritten.** You work on a copy in the app.
-- **Ctrl+Z** undoes the last fix, as far back as you like.
+- **The header bar** always shows the current file/tab and quality counts, with Undo and Save a copy one click away. Shortcuts: Ctrl+O open, Ctrl+S save, Ctrl+Z undo, Ctrl+F search.
+- **Ctrl+Z** undoes the last change — including individual cell edits — as far back as you like, per tab.
 - **It opened the wrong thing / failed?** A message tells you exactly why -
   usually an unsupported or password-protected file.
 - Hover any button if you are unsure what it does.

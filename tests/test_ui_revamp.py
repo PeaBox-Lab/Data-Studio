@@ -1,0 +1,141 @@
+"""Desktop revamp smoke tests (offscreen Qt, no display needed)."""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pandas as pd
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+
+@pytest.fixture(scope="module")
+def app() -> QApplication:
+    instance = QApplication.instance() or QApplication([])
+    yield instance
+
+
+@pytest.fixture()
+def window(app: QApplication, monkeypatch: pytest.MonkeyPatch):
+    # Never block a headless run on a modal dialog.
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: 0))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: 0))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: 0))
+    from data_studio.ui.app import MainWindow
+
+    win = MainWindow()
+    win.show()
+    app.processEvents()
+    yield win
+    win.close()
+    app.processEvents()
+
+
+def _select_list_item(window, list_widget, code: str) -> bool:
+    for index in range(list_widget.count()):
+        item = list_widget.item(index)
+        if item.data(Qt.UserRole) == code:
+            list_widget.setCurrentRow(index)
+            return True
+    return False
+
+
+def test_five_page_navigation_and_aliases(window) -> None:
+    assert list(window.nav_buttons) == ["home", "table", "prepare", "insights", "export"]
+    assert window.pages.count() == 5
+    for key, expected in [
+        ("home", 0),
+        ("table", 1),
+        ("prepare", 2),
+        ("insights", 3),
+        ("export", 4),
+        ("clean", 2),
+        ("process", 2),
+        ("analyze", 3),
+        ("charts", 3),
+    ]:
+        window.show_page(key)
+        assert window.pages.currentIndex() == expected
+
+
+def test_context_header_shows_sample_and_stats(window) -> None:
+    assert "Sample data" in window.context_label.text()
+    assert "6 rows" in window.context_stats.text()
+    assert not window.header_undo_btn.isEnabled()
+
+
+def test_grouped_searchable_catalogues(window) -> None:
+    headers = [
+        window.analysis_list.item(i).text()
+        for i in range(window.analysis_list.count())
+        if not window.analysis_list.item(i).data(Qt.UserRole)
+    ]
+    assert "Summaries" in headers
+    assert any("Tests" in header for header in headers)
+    window._filter_analysis_list("t-test")
+    visible = [
+        window.analysis_list.item(i).text()
+        for i in range(window.analysis_list.count())
+        if not window.analysis_list.item(i).isHidden()
+    ]
+    assert "t-test" in visible
+    window._filter_analysis_list("")
+
+    step_headers = [
+        window.step_list.item(i).text()
+        for i in range(window.step_list.count())
+        if not window.step_list.item(i).data(Qt.UserRole)
+    ]
+    assert "Text" in step_headers
+
+
+def test_cell_edit_is_undoable(window) -> None:
+    index = window.model.index(0, 2)  # temperature in the sample
+    before = window.model.data(index)
+    assert window.model.setData(index, "123.4", Qt.EditRole)
+    assert window.model.data(index) == "123.4"
+    assert window.header_undo_btn.isEnabled()
+    window.undo()
+    assert window.model.data(index) == before
+
+
+def test_search_shows_counts(window) -> None:
+    window._on_search_text("M-101")
+    assert window.search_count.text() == "2 of 6 rows"
+    window._on_search_text("")
+    assert window.search_count.text() == ""
+
+
+def test_analysis_run_and_proportion_blank_option(window) -> None:
+    assert _select_list_item(window, window.analysis_list, "descriptive_stats")
+    window._on_analysis_selected(window.analysis_list.currentItem())
+    window._on_run_analysis()
+    assert "Summarised" in window.result_box.toPlainText()
+
+    assert _select_list_item(window, window.analysis_list, "proportion_test")
+    window._on_analysis_selected(window.analysis_list.currentItem())
+    window._on_run_analysis()
+    assert "proportion" in window.result_box.toPlainText().lower()
+
+
+def test_trim_text_suggestion_prefers_text_columns(window) -> None:
+    frame = pd.DataFrame(
+        {
+            "amount": [1.0, 2.0],
+            "label": ["  a  ", " b "],
+            "note": [" x", "y "],
+        }
+    )
+    window.load_frame(frame, name="t.csv", remember=False, workbook={"t": frame}, sheet="t")
+    assert _select_list_item(window, window.step_list, "trim_text")
+    window._on_step_selected(window.step_list.currentItem())
+    columns_widget = window._step_param_widgets["columns"]
+    text = columns_widget.text()
+    assert "label" in text and "note" in text
+    assert "amount" not in text

@@ -101,6 +101,14 @@
   .nav-item:hover { background: rgba(255, 255, 255, .06); color: #fff; }
   .nav-item.active { background: rgba(255, 255, 255, .12); color: #fff; box-shadow: inset 3px 0 0 #60a5fa; }
   .nav-item .nav-badge { margin-left: auto; font-size: 10.5px; background: rgba(255,255,255,.14); color: #dbe7f7; border-radius: 999px; padding: 1px 7px; }
+  .nav-group { font-size: 10.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #7d94b8; padding: 12px 11px 4px; }
+  .nav-group:first-child { padding-top: 2px; }
+  .toast { display: flex; gap: 8px; align-items: flex-start; }
+  .toast .toast-msg { flex: 1; }
+  .toast .toast-close { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 1px 3px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  }
   .sidebar-note {
     margin-top: auto; border: 1px solid rgba(255, 255, 255, .1);
     background: rgba(255, 255, 255, .04); border-radius: 10px; padding: 11px 12px;
@@ -453,14 +461,14 @@
   .table-wrap td.fmt-bar { background: linear-gradient(90deg, var(--accent-soft) 0 var(--pct, 0%), transparent var(--pct, 0%)); }
   .table-wrap td.fmt-heat { background: rgba(37, 99, 235, var(--heat, 0)); }
   .table-wrap td.fmt-red { background: #fee2e2; }
-  .dark .table-wrap td.fmt-red { background: rgba(248, 113, 113, .25); }
+  [data-theme="dark"] .table-wrap td.fmt-red { background: rgba(248, 113, 113, .25); }
   .table-wrap td.fmt-amber { background: #fef3c7; }
-  .dark .table-wrap td.fmt-amber { background: rgba(251, 191, 36, .22); }
+  [data-theme="dark"] .table-wrap td.fmt-amber { background: rgba(251, 191, 36, .22); }
   .table-wrap td.fmt-green { background: #dcfce7; }
-  .dark .table-wrap td.fmt-green { background: rgba(52, 211, 153, .22); }
+  [data-theme="dark"] .table-wrap td.fmt-green { background: rgba(52, 211, 153, .22); }
   .dash-tile .table-wrap { max-height: 260px; }
   .table-wrap td.fmt-blue { background: #dbeafe; }
-  .dark .table-wrap td.fmt-blue { background: rgba(96, 165, 250, .25); }
+  [data-theme="dark"] .table-wrap td.fmt-blue { background: rgba(96, 165, 250, .25); }
   .dash-empty { border: 1px dashed var(--line); border-radius: 12px; background: var(--panel-2); color: var(--muted); padding: 26px 20px; text-align: center; font-size: 12.5px; }
   .dash-tile-list { display: grid; gap: 9px; }
   .tile-row, .slicer-row { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); padding: 10px; }
@@ -534,8 +542,8 @@
     .sidebar { position: static; height: auto; flex-direction: row; align-items: center; gap: 12px; padding: 11px 13px; overflow-x: auto; }
     .brand-text, .sidebar-note { display: none; }
     .nav { display: flex; gap: 4px; }
+    .nav-group { display: none; }
     .nav-item { padding: 8px 10px; white-space: nowrap; }
-    .nav-item span:not(.nav-badge) { display: none; }
     .nav-item .nav-badge { display: none; }
     .nav-item.active { box-shadow: inset 0 -3px 0 #60a5fa; }
     .topbar { padding: 13px 15px; position: static; }
@@ -554,10 +562,12 @@
       <div class="brand-text"><strong>Data Studio</strong><span>Local analytics workbench</span></div>
     </div>
     <nav class="nav" aria-label="Workspace sections">
+      <div class="nav-group" aria-hidden="true">Workspace</div>
       <button class="nav-item active" data-view="overview" aria-current="page" data-tip="Workspace summary, project status and next actions">
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         <span>Overview</span>
       </button>
+      <div class="nav-group" aria-hidden="true">Build</div>
       <button class="nav-item" data-view="data" data-tip="Import sources, inspect schemas and preview rows">
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
         <span>Data</span>
@@ -566,6 +576,7 @@
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10"/><path d="M18 6h2"/><circle cx="16" cy="6" r="2"/><path d="M4 12h2"/><path d="M10 12h10"/><circle cx="8" cy="12" r="2"/><path d="M4 18h9"/><path d="M17 18h3"/><circle cx="15" cy="18" r="2"/></svg>
         <span>Prepare</span>
       </button>
+      <div class="nav-group" aria-hidden="true">Explore</div>
       <button class="nav-item" data-view="analyze" data-tip="Descriptive, inferential and time-series analyses">
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
         <span>Analyze</span>
@@ -582,6 +593,7 @@
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>
         <span>Dashboards</span>
       </button>
+      <div class="nav-group" aria-hidden="true">Share</div>
       <button class="nav-item" data-view="saved" data-tip="Saved analyses, freshness status and scheduled refresh">
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z"/></svg>
         <span>Saved</span>
@@ -594,7 +606,7 @@
     </nav>
     <div class="sidebar-note">
       <span class="dot"></span> Local workspace
-      <small id="appVersion">Phase 3 · Semantic dashboards</small>
+      <small id="appVersion">Loading workspace…</small>
     </div>
   </aside>
 
@@ -683,6 +695,11 @@
                   <input id="datasetId" placeholder="Dataset id (optional)" aria-label="Dataset id" data-tip="Optional stable name, for example sales. Defaults to the file name.">
                   <button class="btn primary" id="importDataset">Import</button>
                 </div>
+                <label class="inline-input" data-tip="Excel only: import each tab as its own dataset (file__sheet), instead of just the first tab.">
+                  <input type="checkbox" id="datasetAllSheets" aria-label="Import every Excel tab">
+                  <span>Excel: import every tab as its own dataset</span>
+                </label>
+                <input id="datasetSheet" placeholder="Excel tab name (optional)" aria-label="Excel worksheet name" data-tip="Excel only: import just this tab instead of the first one. Leave empty for the first tab.">
               </div>
               <p class="hint">Imports are normalised into project-owned Parquet snapshots, so analysis never depends on the original file moving.</p>
               <div id="datasetList" class="dataset-list"></div>
@@ -1351,9 +1368,53 @@ function setStatus(id, message, isError = false) {
 
 function toast(message, type = "info") {
   const stack = document.getElementById("toasts");
-  const node = el("div", { class: `toast ${type}`, text: message });
+  const node = el("div", { class: `toast ${type}`, role: type === "error" ? "alert" : "status" });
+  node.append(el("span", { class: "toast-msg", text: message }));
+  const dismiss = el("button", {
+    class: "toast-close", type: "button", "aria-label": "Dismiss message", text: "×",
+    onclick: () => node.remove(),
+  });
+  node.append(dismiss);
   stack.append(node);
-  setTimeout(() => node.remove(), 4200);
+  setTimeout(() => node.remove(), type === "error" ? 10000 : 4200);
+}
+
+function accessibleSvg(svg, label) {
+  const text = String(svg || "");
+  if (/<svg[^>]*\brole\s*=/.test(text)) return text;
+  const safe = String(label || "Chart")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return text.replace("<svg", `<svg role="img" aria-label="${safe}"`);
+}
+
+async function downloadTextReport(url, filename) {
+  const headers = {};
+  const stored = localStorage.getItem("dataStudioToken");
+  if (stored) headers["X-API-Token"] = stored;
+  let response = await fetch(url, { headers });
+  if (response.status === 401) {
+    const entered = window.prompt("This API requires a token:");
+    if (entered) {
+      localStorage.setItem("dataStudioToken", entered);
+      headers["X-API-Token"] = entered;
+      response = await fetch(url, { headers });
+    }
+  }
+  const text = await response.text();
+  if (!response.ok) {
+    let message = text || response.statusText;
+    try { const payload = JSON.parse(text); message = payload.detail || message; } catch (_) { /* plain text */ }
+    throw new Error(message);
+  }
+  const blob = new Blob([text], { type: "text/html;charset=utf-8" });
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 function setBusy(active) {
@@ -1730,9 +1791,10 @@ function renderSchema() {
     return;
   }
   const table = el("table");
+  table.append(el("caption", { text: "Dataset schema" }));
   const head = el("thead");
   const headRow = el("tr");
-  ["Column", "Type", "Role", "Nullable"].forEach((label) => headRow.append(el("th", { text: label })));
+  ["Column", "Type", "Role", "Nullable"].forEach((label) => headRow.append(el("th", { text: label, scope: "col" })));
   head.append(headRow);
   const body = el("tbody");
   for (const column of state.schema.columns) {
@@ -2132,9 +2194,9 @@ function renderPipeline() {
       )
     );
     const actions = el("div", { class: "step-actions" });
-    const up = el("button", { class: "icon-btn", type: "button", text: "↑", disabled: index === 0, "data-tip": "Move this step earlier" });
+    const up = el("button", { class: "icon-btn", type: "button", text: "↑", disabled: index === 0, "aria-label": "Move step up", "data-tip": "Move this step earlier" });
     up.addEventListener("click", () => moveStep(index, -1));
-    const down = el("button", { class: "icon-btn", type: "button", text: "↓", disabled: index === steps.length - 1, "data-tip": "Move this step later" });
+    const down = el("button", { class: "icon-btn", type: "button", text: "↓", disabled: index === steps.length - 1, "aria-label": "Move step down", "data-tip": "Move this step later" });
     down.addEventListener("click", () => moveStep(index, 1));
     const toggle = el("button", { class: "icon-btn", type: "button", text: step.enabled === false ? "Enable" : "Disable", "data-tip": step.enabled === false ? "Include this step when running" : "Skip this step when running" });
     toggle.addEventListener("click", () => task(
@@ -2340,7 +2402,7 @@ async function hydrateAnalysisCharts(result, force = false) {
     });
     const figures = (response.svgs || []).map((svg, index) => {
       const chart = result.charts[index] || {};
-      return el("figure", { class: "chart-card", html: svg },
+      return el("figure", { class: "chart-card", html: accessibleSvg(svg, chart.title || "Chart") },
         el("figcaption", { text: chart.title || "" })
       );
     });
@@ -2611,22 +2673,9 @@ async function removeSaved(id) {
 
 async function downloadSavedReport(id) {
   try {
-    const response = await fetch(`/api/v1/saved-analyses/${encodeURIComponent(id)}/report`);
-    const text = await response.text();
-    if (!response.ok) {
-      let message = text || response.statusText;
-      try { const payload = JSON.parse(text); message = payload.detail || message; } catch (_) { /* plain text */ }
-      throw new Error(message);
-    }
-    const blob = new Blob([text], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${id}.html`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await downloadTextReport(
+      `/api/v1/saved-analyses/${encodeURIComponent(id)}/report`, `${id}.html`
+    );
     toast("Report downloaded.", "success");
   } catch (error) {
     toast(error.message, "error");
@@ -3529,6 +3578,7 @@ function renderSlicerBar(dashboard) {
     const allChip = el("button", {
       type: "button",
       class: `slicer-chip ${selected.length ? "" : "active"}`,
+      "aria-pressed": selected.length ? "false" : "true",
       text: "All"
     });
     allChip.addEventListener("click", () => setSlicerValues(slicer.id, []));
@@ -3542,6 +3592,7 @@ function renderSlicerBar(dashboard) {
       const chip = el("button", {
         type: "button",
         class: `slicer-chip ${active ? "active" : ""}`,
+        "aria-pressed": active ? "true" : "false",
         text: String(value)
       });
       chip.addEventListener("click", () => toggleSlicerValue(slicer.id, value, slicer.multi));
@@ -3976,7 +4027,7 @@ function renderDashboardTile(tileView) {
   }
   if (tile.kind === "chart" && tileView.svg) {
     const holder = el("div", { class: "dash-svg" });
-    holder.innerHTML = tileView.svg;
+    holder.innerHTML = accessibleSvg(tileView.svg, tile.title || "Chart");
     if (dimensionField) {
       holder.addEventListener("click", (event) => {
         const target = event.target && event.target.closest
@@ -4044,9 +4095,10 @@ function buildResultTable(result, percentages = [], style = "plain", options = n
     return wrap;
   }
   const table = el("table");
+  table.append(el("caption", { text: (options && options.caption) || "Dashboard table" }));
   const head = el("thead");
   const headRow = el("tr");
-  for (const column of result.columns) headRow.append(el("th", { text: column.title || column.name }));
+  for (const column of result.columns) headRow.append(el("th", { text: column.title || column.name, scope: "col" }));
   head.append(headRow);
   const body = el("tbody");
   if (!result.rows || !result.rows.length) {
@@ -4196,22 +4248,10 @@ async function downloadDashboardReport() {
   if (state.crossFilters.length) query.set("filters", JSON.stringify(state.crossFilters));
   if (Object.keys(state.drillSelections).length) query.set("drill", JSON.stringify(state.drillSelections));
   try {
-    const response = await fetch(`/api/v1/dashboards/${encodeURIComponent(dashboard.id)}/report?${query.toString()}`);
-    const text = await response.text();
-    if (!response.ok) {
-      let message = text || response.statusText;
-      try { const payload = JSON.parse(text); message = payload.detail || message; } catch (_) { /* plain text */ }
-      throw new Error(message);
-    }
-    const blob = new Blob([text], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${dashboard.id}.html`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await downloadTextReport(
+      `/api/v1/dashboards/${encodeURIComponent(dashboard.id)}/report?${query.toString()}`,
+      `${dashboard.id}.html`
+    );
     toast("Dashboard report downloaded.", "success");
   } catch (error) {
     toast(error.message, "error");
@@ -4875,14 +4915,22 @@ function bindEvents() {
     }, "projectStatus", "Project opened.");
   });
 
+  document.getElementById("datasetAllSheets")?.addEventListener("change", (event) => {
+    const sheetInput = document.getElementById("datasetSheet");
+    if (sheetInput) sheetInput.disabled = event.target.checked;
+  });
   document.getElementById("importDataset").addEventListener("click", () => {
     const files = document.getElementById("datasetFile").files;
     const datasetId = document.getElementById("datasetId").value.trim();
+    const allSheets = document.getElementById("datasetAllSheets")?.checked;
+    const sheetName = document.getElementById("datasetSheet")?.value.trim();
     if (!files.length) { setStatus("datasetStatus", "Choose at least one file.", true); return; }
     task(async () => {
       for (const file of files) {
         const query = new URLSearchParams({ filename: file.name });
         if (datasetId) query.set("dataset_id", datasetId);
+        if (allSheets) query.set("all_sheets", "true");
+        else if (sheetName) query.set("sheet", sheetName);
         await api(`/api/v1/datasets?${query.toString()}`, {
           method: "POST",
           headers: { "Content-Type": "application/octet-stream" },
@@ -5160,10 +5208,11 @@ function buildTable(columns, rows, options) {
     return wrap;
   }
   const table = el("table");
+  table.append(el("caption", { text: (options && options.caption) || "Data preview" }));
   const head = el("thead");
   const headRow = el("tr");
   columns.forEach((column, index) => {
-    const th = el("th", { text: column });
+    const th = el("th", { text: column, scope: "col" });
     if (formats[column]) th.setAttribute("data-tip", "Formatted");
     headRow.append(th);
   });
