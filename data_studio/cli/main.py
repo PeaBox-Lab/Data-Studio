@@ -28,7 +28,13 @@ from ..dashboard import (
 from ..engine.duckdb_engine import EngineError
 from ..io.sniff import CsvOptions
 from ..kernel.table import TableData
-from ..ml import ExperimentSpec, ExperimentStore, monitor_experiment, run_experiment
+from ..ml import (
+    ExperimentSpec,
+    ExperimentStore,
+    model_card,
+    monitor_experiment,
+    run_experiment,
+)
 from ..ml.spec import TASK_TYPES
 from ..pipeline import PipelineRunError, make_step
 from ..plugins import load_plugins
@@ -1248,6 +1254,7 @@ def _experiment_spec(args: argparse.Namespace) -> ExperimentSpec:
         learning_rate=args.learning_rate,
         iterations=args.iterations,
         max_categories=args.max_categories,
+        cv_folds=args.cv_folds,
     )
 
 
@@ -1333,6 +1340,31 @@ def _cmd_experiment_remove(args: argparse.Namespace) -> int:
         return _fail(exc)
 
 
+def _cmd_experiment_card(args: argparse.Namespace) -> int:
+    try:
+        with _open(args) as project:
+            store = ExperimentStore(project)
+            record = store.get(args.experiment_id)
+            markdown = model_card(record, store.load_monitor(record.id))
+            if args.output:
+                path = Path(args.output)
+                if not path.is_absolute():
+                    path = project.root / path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(markdown, encoding="utf-8", newline="\n")
+                if args.json:
+                    _print_json(
+                        {"destination": str(path), "bytes": path.stat().st_size}
+                    )
+                else:
+                    print(f"Wrote model card to {path}")
+                return 0
+            print(markdown)
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
 def _cmd_experiment_monitor(args: argparse.Namespace) -> int:
     try:
         with _open(args) as project:
@@ -1362,6 +1394,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     if args.project:
         os.environ["DATA_STUDIO_PROJECT"] = str(Path(args.project).resolve())
+    if args.token:
+        os.environ["DATA_STUDIO_API_TOKEN"] = args.token
     print(f"Data Studio {__version__} at http://{args.host}:{args.port}")
     uvicorn.run(
         "data_studio.api.app:create_app",
@@ -1894,6 +1928,9 @@ def build_parser() -> argparse.ArgumentParser:
     experiment_run.add_argument("--iterations", type=int, default=400)
     experiment_run.add_argument("--max-categories", type=int, default=20)
     experiment_run.add_argument(
+        "--cv-folds", type=int, default=0, help="0 = holdout, 2-10 = k-fold CV."
+    )
+    experiment_run.add_argument(
         "--repeats", type=int, default=1, help="Permutation-importance repeats."
     )
     experiment_run.add_argument("--json", action="store_true", help="Emit JSON.")
@@ -1924,6 +1961,17 @@ def build_parser() -> argparse.ArgumentParser:
     experiment_remove.add_argument("experiment_id", help="Experiment id.")
     experiment_remove.set_defaults(handler=_cmd_experiment_remove)
 
+    experiment_card = subparsers.add_parser(
+        "experiment-card", help="Render a Markdown model card."
+    )
+    experiment_card.add_argument("project", help="Project directory.")
+    experiment_card.add_argument("experiment_id", help="Experiment id.")
+    experiment_card.add_argument(
+        "--output", help="Write the card here instead of printing it."
+    )
+    experiment_card.add_argument("--json", action="store_true", help="Emit JSON.")
+    experiment_card.set_defaults(handler=_cmd_experiment_card)
+
     experiment_monitor = subparsers.add_parser(
         "experiment-monitor", help="Compare current data with an experiment's profile."
     )
@@ -1940,6 +1988,10 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--project", help="Open this project in the workspace.")
+    serve.add_argument(
+        "--token",
+        help="Require this API token for /api routes (or set DATA_STUDIO_API_TOKEN).",
+    )
     serve.add_argument("--reload", action="store_true", help="Reload on Python changes.")
     serve.set_defaults(handler=_cmd_serve)
 

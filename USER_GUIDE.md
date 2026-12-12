@@ -41,6 +41,11 @@ workbench in your browser. It works on *projects*: folders with your datasets as
 plus the steps, analyses, model and dashboards you defined. Everything reopens exactly as
 you left it — no pickle, and your original files are never touched.
 
+When the API is reachable beyond your machine, protect it:
+`data-studio serve --token SECRET` (or `DATA_STUDIO_API_TOKEN=SECRET`) requires
+`Authorization: Bearer SECRET` or `X-API-Token: SECRET` on every `/api/*` route.
+`/health` stays open, and the workspace prompts for the token once and remembers it.
+
 Open it, then work from the sidebar: **Data** (import, clean, join, filter), **Prepare**
 (pipeline steps with undo), **Analyze** (17 typed analyses), **Dashboards** and **Saved**.
 
@@ -62,7 +67,8 @@ Dashboards worth knowing about:
 Terminal equivalents live under `data-studio` (see `README.md`): `model-derive`,
 `model-set`, `date-table`, `dashboard-save`, `dashboard-render`, `dashboard-report`,
 `script`, `pivot` (via the API), `refresh --due`, `experiment-run`, `experiments`,
-`experiment-show`, `experiment-monitor`, `experiment-remove`, `plugins`.
+`experiment-show`, `experiment-card`, `experiment-monitor`, `experiment-remove`,
+`plugins`.
 
 Handy new spots in the workspace:
 

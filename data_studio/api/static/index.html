@@ -912,6 +912,7 @@
               </label>
               <label class="field"><span>Target column</span><select id="experimentTarget" aria-label="Target column"></select></label>
               <label class="field"><span>Features (comma-separated, blank = all other columns)</span><input id="experimentFeatures" placeholder="region, units"></label>
+              <label class="field"><span>Cross-validation folds (0 = holdout)</span><input id="experimentCvFolds" type="number" min="0" max="10" value="0"></label>
               <label class="check compact"><input type="checkbox" id="experimentUsePipeline" checked> Use the cleaned pipeline output</label>
               <div class="actions">
                 <button class="btn primary" id="runExperiment" type="button" disabled>Run experiment</button>
@@ -1308,7 +1309,18 @@ function el(tag, attrs = {}, ...children) {
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(path, options);
+  const request = { ...options, headers: { ...(options.headers || {}) } };
+  const stored = localStorage.getItem("dataStudioToken");
+  if (stored) request.headers["X-API-Token"] = stored;
+  let response = await fetch(path, request);
+  if (response.status === 401) {
+    const entered = window.prompt("This API requires a token:");
+    if (entered) {
+      localStorage.setItem("dataStudioToken", entered);
+      request.headers["X-API-Token"] = entered;
+      response = await fetch(path, request);
+    }
+  }
   const text = await response.text();
   let payload = null;
   if (text) {
@@ -4707,12 +4719,20 @@ async function renderExperiments() {
         el("td", { text: row.name }),
         el("td", { text: row.task }),
         el("td", { text: String(row.test_rows) }),
-        el("td", {}, el("button", {
-          class: "btn sm",
-          type: "button",
-          text: "Monitor",
-          onclick: () => monitorExperiment(row.id)
-        }))
+        el("td", {},
+          el("button", {
+            class: "btn sm",
+            type: "button",
+            text: "Card",
+            onclick: () => downloadExperimentCard(row.id)
+          }),
+          el("button", {
+            class: "btn sm",
+            type: "button",
+            text: "Monitor",
+            onclick: () => monitorExperiment(row.id)
+          })
+        )
       ));
     }
     table.append(body);
@@ -4731,7 +4751,8 @@ async function runExperiment() {
     target: document.getElementById("experimentTarget").value,
     features: document.getElementById("experimentFeatures").value
       .split(",").map((item) => item.trim()).filter(Boolean),
-    use_pipeline: document.getElementById("experimentUsePipeline").checked
+    use_pipeline: document.getElementById("experimentUsePipeline").checked,
+    cv_folds: Number(document.getElementById("experimentCvFolds").value || 0)
   };
   const record = await task(
     () => api("/api/v1/experiments", {
@@ -4768,6 +4789,21 @@ async function monitorExperiment(experimentId) {
       report.status === "drift" ? "error" : "info"
     );
   }
+}
+
+async function downloadExperimentCard(experimentId) {
+  const payload = await task(
+    () => api(`/api/v1/experiments/${encodeURIComponent(experimentId)}/card`),
+    "experimentStatus",
+    "Model card ready."
+  );
+  if (!payload) return;
+  const blob = new Blob([payload.markdown], { type: "text/markdown" });
+  const url = URL.createObjectURL(blob);
+  const link = el("a", { href: url, download: `${experimentId}-model-card.md` });
+  link.click();
+  URL.revokeObjectURL(url);
+  toast(`Model card downloaded for ${experimentId}.`);
 }
 
 function bindEvents() {

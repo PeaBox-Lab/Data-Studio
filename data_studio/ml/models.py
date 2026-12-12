@@ -169,8 +169,78 @@ def regression_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, floa
     return {"rmse": rmse, "mae": mae, "r2": float(r2)}
 
 
+def _binary_auc(labels: np.ndarray, scores: np.ndarray) -> float | None:
+    """Rank-based ROC AUC for one binary problem, ties averaged."""
+
+    positives = labels == 1
+    n_pos = int(positives.sum())
+    n_neg = int((~positives).sum())
+    if not n_pos or not n_neg:
+        return None
+    order = np.argsort(scores, kind="mergesort")
+    ordered = scores[order]
+    ranks = np.empty(len(scores), dtype=float)
+    start = 0
+    while start < len(ordered):
+        end = start
+        while end + 1 < len(ordered) and ordered[end + 1] == ordered[start]:
+            end += 1
+        ranks[order[start : end + 1]] = (start + end) / 2 + 1
+        start = end + 1
+    return float(
+        (ranks[positives].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg)
+    )
+
+
+def roc_auc(
+    y_true: np.ndarray, y_score: np.ndarray, class_count: int
+) -> float | None:
+    """Macro one-vs-rest ROC AUC from a probability matrix."""
+
+    truth = np.asarray(y_true, dtype=int)
+    probabilities = np.asarray(y_score, dtype=float)
+    if probabilities.ndim != 2 or probabilities.shape[1] != class_count:
+        return None
+    scores: list[float] = []
+    for label in range(class_count):
+        auc = _binary_auc((truth == label).astype(int), probabilities[:, label])
+        if auc is not None:
+            scores.append(auc)
+    return float(np.mean(scores)) if scores else None
+
+
+def log_loss(y_true: np.ndarray, y_score: np.ndarray) -> float | None:
+    truth = np.asarray(y_true, dtype=int)
+    probabilities = np.asarray(y_score, dtype=float)
+    if probabilities.ndim != 2 or not len(truth):
+        return None
+    chosen = probabilities[np.arange(len(truth)), truth]
+    clipped = np.clip(chosen, 1e-15, 1 - 1e-15)
+    return float(-np.mean(np.log(clipped)))
+
+
+def confusion_matrix(
+    y_true: np.ndarray, y_pred: np.ndarray, classes: tuple[str, ...]
+) -> dict[str, Any]:
+    """A labelled confusion matrix (rows = truth, columns = prediction)."""
+
+    truth = np.asarray(y_true, dtype=int)
+    prediction = np.asarray(y_pred, dtype=int)
+    size = len(classes)
+    if not size:
+        size = int(max(truth.max(initial=0), prediction.max(initial=0))) + 1
+    matrix = [[0 for _ in range(size)] for _ in range(size)]
+    for actual, predicted in zip(truth, prediction, strict=False):
+        matrix[int(actual)][int(predicted)] += 1
+    labels = list(classes) or [str(index) for index in range(size)]
+    return {"labels": labels, "matrix": matrix}
+
+
 def classification_metrics(
-    y_true: np.ndarray, y_pred: np.ndarray, class_count: int
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    class_count: int,
+    y_score: np.ndarray | None = None,
 ) -> dict[str, float]:
     truth = np.asarray(y_true, dtype=int)
     prediction = np.asarray(y_pred, dtype=int)
@@ -195,7 +265,15 @@ def classification_metrics(
         scores.append(
             2 * precision * recall / (precision + recall) if precision + recall else 0.0
         )
-    return {"accuracy": accuracy, "f1_macro": float(np.mean(scores))}
+    metrics = {"accuracy": accuracy, "f1_macro": float(np.mean(scores))}
+    if y_score is not None:
+        auc = roc_auc(truth, y_score, class_count)
+        if auc is not None:
+            metrics["roc_auc"] = auc
+        loss = log_loss(truth, y_score)
+        if loss is not None:
+            metrics["log_loss"] = loss
+    return metrics
 
 
 def compute_metrics(
@@ -203,9 +281,10 @@ def compute_metrics(
     y_true: np.ndarray,
     y_pred: np.ndarray,
     classes: tuple[str, ...] = (),
+    y_score: np.ndarray | None = None,
 ) -> dict[str, float]:
     if task == TASK_CLASSIFICATION:
-        return classification_metrics(y_true, y_pred, len(classes))
+        return classification_metrics(y_true, y_pred, len(classes), y_score)
     return regression_metrics(y_true, y_pred)
 
 
@@ -224,9 +303,12 @@ __all__ = [
     "TrainedModel",
     "classification_metrics",
     "compute_metrics",
+    "confusion_matrix",
     "is_lower_better",
+    "log_loss",
     "metric_value",
     "regression_metrics",
+    "roc_auc",
     "train_classification",
     "train_model",
     "train_regression",

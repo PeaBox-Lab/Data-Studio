@@ -19,14 +19,14 @@ TASK_TYPES = (TASK_REGRESSION, TASK_CLASSIFICATION)
 
 METRICS: dict[str, tuple[str, ...]] = {
     TASK_REGRESSION: ("rmse", "mae", "r2"),
-    TASK_CLASSIFICATION: ("accuracy", "f1_macro"),
+    TASK_CLASSIFICATION: ("accuracy", "f1_macro", "roc_auc", "log_loss"),
 }
 
 #: The metric a leaderboard sorts by when none is requested.
 PRIMARY_METRIC = {TASK_REGRESSION: "rmse", TASK_CLASSIFICATION: "accuracy"}
 
 #: Metrics where lower is better.
-LOWER_IS_BETTER = frozenset({"rmse", "mae"})
+LOWER_IS_BETTER = frozenset({"rmse", "mae", "log_loss"})
 
 _SPEC_KEYS = {
     "name",
@@ -43,6 +43,7 @@ _SPEC_KEYS = {
     "learning_rate",
     "iterations",
     "max_categories",
+    "cv_folds",
 }
 
 
@@ -87,6 +88,7 @@ class ExperimentSpec:
     learning_rate: float = 0.5
     iterations: int = 400
     max_categories: int = 20
+    cv_folds: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", _text(self.name, "name"))
@@ -149,6 +151,14 @@ class ExperimentSpec:
             or self.max_categories < 1
         ):
             raise ExperimentError("Experiment 'max_categories' must be a positive integer.")
+        if (
+            isinstance(self.cv_folds, bool)
+            or not isinstance(self.cv_folds, int)
+            or (self.cv_folds != 0 and not 2 <= self.cv_folds <= 10)
+        ):
+            raise ExperimentError(
+                "Experiment 'cv_folds' must be 0 (holdout) or between 2 and 10."
+            )
 
     @property
     def primary_metric(self) -> str:
@@ -170,6 +180,7 @@ class ExperimentSpec:
             "learning_rate": self.learning_rate,
             "iterations": self.iterations,
             "max_categories": self.max_categories,
+            "cv_folds": self.cv_folds,
             "primary_metric": self.primary_metric,
         }
 
@@ -197,6 +208,7 @@ class ExperimentSpec:
             learning_rate=payload.get("learning_rate", 0.5),
             iterations=payload.get("iterations", 400),
             max_categories=payload.get("max_categories", 20),
+            cv_folds=payload.get("cv_folds", 0),
         )
 
 

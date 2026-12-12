@@ -340,18 +340,22 @@ Phase 5 turns the workbench into an extensible platform. The first slices are in
 
 - **Experiment contract.** `ExperimentSpec` is pure JSON: task (`regression` or
   `classification`), target, optional feature list, deterministic split (seed +
-  test fraction) and trainer hyper-parameters. Specs validate before touching data and
-  live inside the project, so a run is reproducible from its record alone.
+  test fraction, or `cv_folds` for k-fold), metric and trainer hyper-parameters. Specs
+  validate before touching data and live inside the project, so a run is reproducible
+  from its record alone.
 - **Built-in trainers.** Numpy-only ridge linear regression and multinomial logistic
   regression (softmax gradient descent). Features are mean-imputed and standardised;
   categories are one-hot encoded with an `__other__` bucket. Registered trainers in
   `data_studio.ml.models.MODEL_REGISTRY` override the built-ins per task.
 - **Leaderboard and registry.** Every run is saved under `experiments/<id>.json` with
   metrics, coefficients, permutation importance and a reference data profile.
-  `data-studio experiments` ranks runs per task/metric (lower is better for `rmse` and
-  `mae`, higher for `r2`, `accuracy` and `f1_macro`).
-- **Explainability.** Permutation importance shuffles one encoded feature block at a
-  time on the held-out split and reports the metric change, largest first.
+  `data-studio experiments` ranks runs per task/metric (lower is better for `rmse`,
+  `mae` and `log_loss`; higher for `r2`, `accuracy`, `f1_macro` and `roc_auc`).
+- **Explainability and reporting.** Permutation importance shuffles one encoded feature
+  block at a time on the held-out split; classification also records a labelled
+  confusion matrix, ROC AUC and log loss. `data-studio experiment-card` writes a
+  Markdown model card (metrics, folds, confusion matrix, importance, monitoring and the
+  exact command to reproduce the run).
 - **Monitoring.** `data-studio experiment-monitor` compares fresh data with the saved
   profile using PSI (stable &lt; 0.1, watch &lt; 0.25, drift above) and persists the report
   next to the experiment.
@@ -359,12 +363,18 @@ Phase 5 turns the workbench into an extensible platform. The first slices are in
   `data_studio.analyses` entry points; a broken plugin is recorded in
   `data-studio plugins`, never raised. Plugin definitions land in the same registries
   the CLI, API and workspace already use.
+- **Optional API token.** `data-studio serve --token SECRET` (or
+  `DATA_STUDIO_API_TOKEN`) protects every `/api/*` route; send `Authorization: Bearer
+  SECRET` or `X-API-Token`. `/health` and the workspace page stay open, and the
+  workspace prompts for the token once and remembers it.
 
 ```powershell
-data-studio experiment-run .\examples\demo --name "amount model" --target amount --features region,units
+data-studio experiment-run .\examples\demo --name "amount model" --target amount --features region,units --cv-folds 3
 data-studio experiments .\examples\demo --task regression
+data-studio experiment-card .\examples\demo amount-model-1a2b3c4d --output exports\model-card.md
 data-studio experiment-monitor .\examples\demo amount-model-1a2b3c4d
 data-studio plugins
+data-studio serve --token local-secret
 ```
 
 | Method | Endpoint | Purpose |
@@ -372,6 +382,7 @@ data-studio plugins
 | `GET` | `/api/v1/experiments` | Run summaries plus the ranked leaderboard. |
 | `POST` | `/api/v1/experiments` | Train/score/explain one spec and save the record. |
 | `GET` / `DELETE` | `/api/v1/experiments/{id}` | Show (with last monitor report) or delete a run. |
+| `GET` | `/api/v1/experiments/{id}/card` | Markdown model card for a run. |
 | `POST` | `/api/v1/experiments/{id}/monitor` | PSI drift report against the saved profile. |
 | `GET` | `/api/v1/plugins` | Loaded plugins, errors and registered counts. |
 

@@ -15,14 +15,18 @@ third-party trainers plug in through :data:`data_studio.ml.models.MODEL_REGISTRY
 
 from __future__ import annotations
 
+from .card import model_card
 from .explain import importance_from_design, permutation_importance
 from .features import DesignMatrix, FeatureBlock, build_design
 from .models import (
     MODEL_REGISTRY,
     TrainedModel,
     compute_metrics,
+    confusion_matrix,
     is_lower_better,
+    log_loss,
     metric_value,
+    roc_auc,
     train_classification,
     train_model,
     train_regression,
@@ -59,13 +63,17 @@ __all__ = [
     "build_design",
     "compare_profiles",
     "compute_metrics",
+    "confusion_matrix",
     "experiment_id",
     "importance_from_design",
     "is_lower_better",
+    "log_loss",
     "metric_value",
+    "model_card",
     "monitor_experiment",
     "permutation_importance",
     "profile_frame",
+    "roc_auc",
     "run_experiment",
     "slugify",
     "train_classification",

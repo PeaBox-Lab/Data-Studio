@@ -14,6 +14,7 @@ import numpy as np
 
 from .features import DesignMatrix, FeatureBlock
 from .models import TrainedModel, compute_metrics, is_lower_better, metric_value
+from .spec import TASK_CLASSIFICATION
 
 
 def _score(
@@ -24,7 +25,9 @@ def _score(
     metric: str,
 ) -> float:
     predictions = model.predict(X)
-    return metric_value(compute_metrics(model.task, y, predictions, classes), metric)
+    scores = model.predict_proba(X) if model.task == TASK_CLASSIFICATION else None
+    metrics = compute_metrics(model.task, y, predictions, classes, y_score=scores)
+    return metric_value(metrics, metric)
 
 
 def permutation_importance(

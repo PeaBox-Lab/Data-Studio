@@ -1,4 +1,4 @@
-"""Run an experiment end to end: data -> split -> train -> score -> explain -> save."""
+"""Run an experiment end to end: data -> split/CV -> train -> score -> explain -> save."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from ..kernel.provenance import hash_parameters, utc_now_iso
 from ..version import __version__
 from .explain import permutation_importance
 from .features import DesignMatrix, build_design
-from .models import compute_metrics, train_model
+from .models import compute_metrics, confusion_matrix, train_model
 from .monitor import compare_profiles, profile_frame
 from .spec import TASK_CLASSIFICATION, ExperimentError, ExperimentSpec
 from .store import ExperimentRecord, ExperimentStore, slugify
@@ -48,6 +48,58 @@ def experiment_id(spec: ExperimentSpec, fingerprint: str) -> str:
     return f"{slugify(spec.name)}-{digest}"
 
 
+def _evaluate(
+    model: Any,
+    X: np.ndarray,
+    y: np.ndarray,
+    classes: tuple[str, ...],
+    task: str,
+) -> tuple[dict[str, float], np.ndarray]:
+    predictions = model.predict(X)
+    scores = model.predict_proba(X) if task == TASK_CLASSIFICATION else None
+    metrics = compute_metrics(task, y, predictions, classes, y_score=scores)
+    return metrics, predictions
+
+
+def _aggregate(fold_metrics: list[dict[str, float]]) -> tuple[dict[str, float], dict[str, float]]:
+    keys = sorted({key for metrics in fold_metrics for key in metrics})
+    means: dict[str, float] = {}
+    spreads: dict[str, float] = {}
+    for key in keys:
+        values = [metrics[key] for metrics in fold_metrics if key in metrics]
+        means[key] = float(np.mean(values))
+        spreads[key] = float(np.std(values))
+    return means, spreads
+
+
+def _aggregate_importance(
+    runs: list[tuple[dict[str, Any], ...]],
+) -> tuple[dict[str, Any], ...]:
+    totals: dict[str, list[float]] = {}
+    kinds: dict[str, str] = {}
+    for run in runs:
+        for item in run:
+            totals.setdefault(item["feature"], []).append(float(item["importance"]))
+            kinds[item["feature"]] = str(item.get("kind", "numeric"))
+    merged = [
+        {
+            "feature": name,
+            "kind": kinds[name],
+            "importance": round(float(np.mean(values)), 6),
+        }
+        for name, values in totals.items()
+    ]
+    return tuple(sorted(merged, key=lambda item: (-item["importance"], item["feature"])))
+
+
+def _check_training_classes(y_train: np.ndarray) -> None:
+    if len(set(y_train.tolist())) < 2:
+        raise ExperimentError(
+            "The training split contains a single class; adjust the seed, "
+            "test_fraction or cv_folds."
+        )
+
+
 def run_experiment(
     project: Project,
     spec: ExperimentSpec,
@@ -55,35 +107,100 @@ def run_experiment(
     repeats: int = 1,
     save: bool = True,
 ) -> ExperimentRecord:
-    """Train, evaluate and explain one experiment."""
+    """Train, evaluate and explain one experiment (holdout or k-fold)."""
 
     if not isinstance(spec, ExperimentSpec):
         raise TypeError("run_experiment expects an ExperimentSpec.")
     frame, dataset_id, data_fingerprint = _frame_for(project, spec)
     design: DesignMatrix = build_design(frame, spec)
-    train_index, test_index = _split(design.rows, spec.test_fraction, spec.seed)
+    metric = spec.primary_metric
 
-    y_train = design.y[train_index]
-    X_test, y_test = design.X[test_index], design.y[test_index]
-    if spec.task == TASK_CLASSIFICATION and len(set(y_train.tolist())) < 2:
-        raise ExperimentError(
-            "The training split contains a single class; adjust the seed or "
-            "test_fraction."
+    folds: tuple[dict[str, Any], ...] = ()
+    metric_std: dict[str, float] = {}
+    confusion: dict[str, Any] = {}
+    if spec.cv_folds:
+        if design.rows < spec.cv_folds * 2:
+            raise ExperimentError(
+                f"{spec.cv_folds}-fold cross-validation needs at least "
+                f"{spec.cv_folds * 2} rows."
+            )
+        order = np.random.default_rng(spec.seed).permutation(design.rows)
+        chunks = np.array_split(order, spec.cv_folds)
+        fold_metrics: list[dict[str, float]] = []
+        fold_importance: list[tuple[dict[str, Any], ...]] = []
+        fold_rows: list[dict[str, Any]] = []
+        pooled_truth: list[np.ndarray] = []
+        pooled_predictions: list[np.ndarray] = []
+        for number, chunk in enumerate(chunks, start=1):
+            train_index = np.concatenate(
+                [other for index, other in enumerate(chunks) if index != number - 1]
+            )
+            if spec.task == TASK_CLASSIFICATION:
+                _check_training_classes(design.y[train_index])
+            model = train_model(design, spec, train_index)
+            metrics, predictions = _evaluate(
+                model, design.X[chunk], design.y[chunk], design.classes, spec.task
+            )
+            fold_metrics.append(metrics)
+            fold_importance.append(
+                permutation_importance(
+                    model,
+                    design.X[chunk],
+                    design.y[chunk],
+                    design.blocks,
+                    metric,
+                    classes=design.classes,
+                    seed=spec.seed + number,
+                    repeats=repeats,
+                )
+            )
+            pooled_truth.append(design.y[chunk])
+            pooled_predictions.append(predictions)
+            fold_rows.append(
+                {
+                    "fold": number,
+                    "train_rows": len(train_index),
+                    "test_rows": len(chunk),
+                    "metrics": metrics,
+                }
+            )
+        metrics, metric_std = _aggregate(fold_metrics)
+        importance = _aggregate_importance(fold_importance)
+        folds = tuple(fold_rows)
+        train_rows = round(np.mean([row["train_rows"] for row in fold_rows]))
+        test_rows = round(np.mean([row["test_rows"] for row in fold_rows]))
+        if spec.task == TASK_CLASSIFICATION:
+            confusion = confusion_matrix(
+                np.concatenate(pooled_truth),
+                np.concatenate(pooled_predictions),
+                design.classes,
+            )
+        model = train_model(design, spec)
+    else:
+        train_index, test_index = _split(design.rows, spec.test_fraction, spec.seed)
+        if spec.task == TASK_CLASSIFICATION:
+            _check_training_classes(design.y[train_index])
+        model = train_model(design, spec, train_index)
+        metrics, predictions = _evaluate(
+            model, design.X[test_index], design.y[test_index], design.classes, spec.task
         )
-    model = train_model(design, spec, train_index)
+        importance = permutation_importance(
+            model,
+            design.X[test_index],
+            design.y[test_index],
+            design.blocks,
+            metric,
+            classes=design.classes,
+            seed=spec.seed,
+            repeats=repeats,
+        )
+        if spec.task == TASK_CLASSIFICATION:
+            confusion = confusion_matrix(
+                design.y[test_index], predictions, design.classes
+            )
+        train_rows = len(train_index)
+        test_rows = len(test_index)
 
-    predictions = model.predict(X_test)
-    metrics = compute_metrics(spec.task, y_test, predictions, design.classes)
-    importance = permutation_importance(
-        model,
-        X_test,
-        y_test,
-        design.blocks,
-        spec.primary_metric,
-        classes=design.classes,
-        seed=spec.seed,
-        repeats=repeats,
-    )
     profile_columns = [spec.target, *design.feature_names]
     profile = profile_frame(frame.loc[:, profile_columns], profile_columns)
     fingerprint = hash_parameters(
@@ -98,13 +215,16 @@ def run_experiment(
         id=experiment_id(spec, fingerprint),
         spec=spec,
         metrics=metrics,
-        train_rows=len(train_index),
-        test_rows=len(test_index),
+        train_rows=train_rows,
+        test_rows=test_rows,
         fingerprint=fingerprint,
         created_at=utc_now_iso(),
         importance=importance,
         profile=profile,
         model=model.to_dict(),
+        metric_std=metric_std,
+        folds=folds,
+        confusion=confusion,
     )
     if save:
         ExperimentStore(project).save(record)

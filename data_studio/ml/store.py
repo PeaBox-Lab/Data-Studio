@@ -71,6 +71,9 @@ class ExperimentRecord:
     importance: tuple[dict[str, Any], ...] = ()
     profile: dict[str, Any] = field(default_factory=dict)
     model: dict[str, Any] = field(default_factory=dict)
+    metric_std: dict[str, float] = field(default_factory=dict)
+    folds: tuple[dict[str, Any], ...] = ()
+    confusion: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not _ID_PATTERN.match(str(self.id)):
@@ -97,6 +100,15 @@ class ExperimentRecord:
             raise ExperimentError("ExperimentRecord has no rows.")
         importance = tuple(dict(item) for item in self.importance)
         object.__setattr__(self, "importance", importance)
+        spreads: dict[str, float] = {}
+        for name, value in (self.metric_std or {}).items():
+            if name not in cleaned:
+                raise ExperimentError(
+                    f"Metric spread {name!r} has no matching metric."
+                )
+            spreads[str(name)] = float(value)
+        object.__setattr__(self, "metric_std", spreads)
+        object.__setattr__(self, "folds", tuple(dict(item) for item in self.folds))
 
     # -- convenience -------------------------------------------------------
 
@@ -126,6 +138,8 @@ class ExperimentRecord:
             "metric": self.metric,
             "score": self.score,
             "metrics": dict(self.metrics),
+            "metric_std": dict(self.metric_std),
+            "cv_folds": self.spec.cv_folds,
             "features": list(self.spec.features),
             "train_rows": self.train_rows,
             "test_rows": self.test_rows,
@@ -144,6 +158,9 @@ class ExperimentRecord:
             "importance": [dict(item) for item in self.importance],
             "profile": self.profile,
             "model": self.model,
+            "metric_std": dict(self.metric_std),
+            "folds": [dict(item) for item in self.folds],
+            "confusion": self.confusion,
         }
 
     @classmethod
@@ -161,6 +178,9 @@ class ExperimentRecord:
             importance=tuple(payload.get("importance", [])),
             profile=payload.get("profile", {}),
             model=payload.get("model", {}),
+            metric_std=payload.get("metric_std", {}),
+            folds=tuple(payload.get("folds", [])),
+            confusion=payload.get("confusion", {}),
         )
 
 

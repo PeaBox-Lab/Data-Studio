@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -49,6 +50,7 @@ from ..ml import (
     METRICS,
     ExperimentSpec,
     ExperimentStore,
+    model_card,
     monitor_experiment,
     run_experiment,
 )
@@ -98,10 +100,19 @@ def _initial_root(project_root: str | Path | None) -> str | None:
     return os.environ.get("DATA_STUDIO_PROJECT") or None
 
 
+def _initial_token(token: str | None) -> str | None:
+    candidate = token if token is not None else os.environ.get("DATA_STUDIO_API_TOKEN")
+    if candidate is None:
+        return None
+    candidate = str(candidate).strip()
+    return candidate or None
+
+
 def create_app(
     project_root: str | Path | None = None,
     *,
     manager: ProjectManager | None = None,
+    token: str | None = None,
 ) -> FastAPI:
     app = FastAPI(
         title="Data Studio API",
@@ -118,6 +129,26 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.state.api_token = _initial_token(token)
+
+    @app.middleware("http")
+    async def require_api_token(request: Request, call_next: Any) -> Any:
+        expected = app.state.api_token
+        if (
+            not expected
+            or not request.url.path.startswith("/api/")
+        ):
+            return await call_next(request)
+        provided = request.headers.get("x-api-token") or ""
+        if not provided:
+            authorization = request.headers.get("authorization") or ""
+            if authorization.lower().startswith("bearer "):
+                provided = authorization[7:].strip()
+        if not secrets.compare_digest(provided, expected):
+            return JSONResponse(
+                {"detail": "Invalid or missing API token."}, status_code=401
+            )
+        return await call_next(request)
 
     state = manager or ProjectManager(_initial_root(project_root))
     app.state.project_manager = state
@@ -428,6 +459,15 @@ def create_app(
         payload = record.to_dict()
         payload["monitor"] = store.load_monitor(experiment_id)
         return payload
+
+    @app.get("/api/v1/experiments/{experiment_id}/card", tags=["experiments"])
+    def experiment_card(experiment_id: str) -> dict[str, str]:
+        store = experiment_store()
+        record = store.get(experiment_id)
+        return {
+            "experiment": record.id,
+            "markdown": model_card(record, store.load_monitor(record.id)),
+        }
 
     @app.delete("/api/v1/experiments/{experiment_id}", tags=["experiments"])
     def remove_experiment(experiment_id: str) -> dict[str, str]:

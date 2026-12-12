@@ -240,7 +240,7 @@ def test_run_classification_experiment(project: Project) -> None:
     )
     record = run_experiment(project, spec)
     assert record.metrics["accuracy"] > 0.8
-    assert set(record.metrics) == {"accuracy", "f1_macro"}
+    assert {"accuracy", "f1_macro"} <= set(record.metrics)
     assert record.model["classes"] == ["high", "low"]
 
 
@@ -488,6 +488,24 @@ def test_cli_experiment_workflow(
     monitor = json.loads(capsys.readouterr().out)
     assert monitor["status"] == "stable"
 
+    assert (
+        cli_main.main(
+            [
+                "experiment-card",
+                root,
+                experiment_id,
+                "--output",
+                "exports/model-card.md",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    card_info = json.loads(capsys.readouterr().out)
+    card_path = Path(card_info["destination"])
+    assert card_path.is_file()
+    assert "# Model card: cli model" in card_path.read_text(encoding="utf-8")
+
     assert cli_main.main(["experiment-remove", root, experiment_id]) == 0
     assert "Removed experiment" in capsys.readouterr().out
 
@@ -500,3 +518,131 @@ def test_cli_experiment_failure(project: Project, capsys: pytest.CaptureFixture[
         == 1
     )
     assert "Target column" in capsys.readouterr().err
+
+
+# -- richer metrics and cross-validation -----------------------------------
+
+
+def test_roc_auc_and_log_loss() -> None:
+    from data_studio.ml import log_loss, roc_auc
+
+    truth = np.array([0, 0, 1, 1])
+    perfect = np.array([[0.9, 0.1], [0.8, 0.2], [0.2, 0.8], [0.1, 0.9]])
+    assert roc_auc(truth, perfect, 2) == pytest.approx(1.0)
+    assert roc_auc(truth, perfect[:, ::-1], 2) == pytest.approx(0.0)
+    assert roc_auc(truth, np.full((4, 2), 0.5), 2) == pytest.approx(0.5)
+    probabilities = np.array([[0.9, 0.1], [0.2, 0.8]])
+    assert log_loss(np.array([0, 1]), probabilities) == pytest.approx(
+        float(-np.mean(np.log([0.9, 0.8])))
+    )
+
+
+def test_multiclass_auc_and_confusion_matrix() -> None:
+    from data_studio.ml import confusion_matrix, roc_auc
+
+    truth = np.array([0, 1, 2, 0, 1, 2])
+    scores = np.full((6, 3), 0.1)
+    scores[np.arange(6), truth] = 0.9
+    assert roc_auc(truth, scores, 3) == pytest.approx(1.0)
+    matrix = confusion_matrix(truth, np.array([0, 2, 2, 0, 1, 1]), ("a", "b", "c"))
+    assert matrix["labels"] == ["a", "b", "c"]
+    assert matrix["matrix"][0] == [2, 0, 0]
+    assert sum(sum(row) for row in matrix["matrix"]) == 6
+
+
+def test_cross_validation_run(project: Project) -> None:
+    spec = ExperimentSpec(name="cv model", target="y", dataset="data", cv_folds=3, seed=2)
+    record = run_experiment(project, spec)
+    assert record.spec.cv_folds == 3
+    assert len(record.folds) == 3
+    assert [fold["fold"] for fold in record.folds] == [1, 2, 3]
+    assert sum(fold["test_rows"] for fold in record.folds) == 160
+    assert record.metrics["r2"] > 0.9
+    assert record.metric_std["rmse"] >= 0
+    assert record.train_rows > record.test_rows
+    payload = json.loads(
+        (project.root / "experiments" / f"{record.id}.json").read_text(encoding="utf-8")
+    )
+    assert len(payload["folds"]) == 3
+    assert payload["metric_std"]
+
+
+def test_cross_validation_classification(project: Project) -> None:
+    spec = ExperimentSpec(
+        name="cv classify",
+        target="label",
+        task=TASK_CLASSIFICATION,
+        dataset="data",
+        cv_folds=4,
+        seed=3,
+    )
+    record = run_experiment(project, spec)
+    assert record.metrics["accuracy"] > 0.75
+    assert "roc_auc" in record.metrics
+    assert record.confusion["labels"] == ["high", "low"]
+    assert sum(sum(row) for row in record.confusion["matrix"]) == 160
+
+
+def test_cross_validation_needs_enough_rows(project: Project, tmp_path: Path) -> None:
+    tiny = tmp_path / "tiny.csv"
+    tiny.write_text("x,y\n1,2\n3,4\n5,6\n", encoding="utf-8")
+    project.add_dataset(tiny, dataset_id="tiny", csv_options=CsvOptions(header=True))
+    with pytest.raises(ExperimentError, match="at least 4 rows"):
+        run_experiment(
+            project, ExperimentSpec(name="tiny", target="y", dataset="tiny", cv_folds=2)
+        )
+
+
+def test_cv_folds_validation() -> None:
+    with pytest.raises(ExperimentError, match="cv_folds"):
+        ExperimentSpec(name="x", target="y", cv_folds=1)
+    with pytest.raises(ExperimentError, match="cv_folds"):
+        ExperimentSpec(name="x", target="y", cv_folds=11)
+    spec = ExperimentSpec(name="x", target="y", cv_folds=5)
+    assert ExperimentSpec.from_dict(spec.to_dict()).cv_folds == 5
+
+
+def test_model_card(project: Project) -> None:
+    from data_studio.ml import model_card, monitor_experiment
+
+    record = run_experiment(
+        project,
+        ExperimentSpec(
+            name="card model",
+            target="label",
+            task=TASK_CLASSIFICATION,
+            dataset="data",
+            cv_folds=2,
+            seed=1,
+        ),
+    )
+    bare = model_card(record)
+    assert bare.startswith("# Model card: card model")
+    assert "## Metrics" in bare
+    assert "## Folds" in bare
+    assert "## Confusion matrix" in bare
+    assert "## Feature importance (permutation)" in bare
+    assert "No monitoring report yet" in bare
+    assert "| x1 |" in bare
+    assert "--cv-folds 2" in bare
+
+    monitor = monitor_experiment(project, record.id)
+    card = model_card(record, monitor)
+    assert "## Monitoring" in card
+    assert "**Status:** stable" in card
+
+
+def test_api_model_card(project: Project) -> None:
+    client = TestClient(create_app(project_root=project.root))
+    created = client.post(
+        "/api/v1/experiments",
+        json={"name": "api card", "target": "y", "dataset": "data", "cv_folds": 2},
+    )
+    assert created.status_code == 201, created.text
+    experiment_id = created.json()["id"]
+    response = client.get(f"/api/v1/experiments/{experiment_id}/card")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["experiment"] == experiment_id
+    assert payload["markdown"].startswith("# Model card: api card")
+    assert client.get("/api/v1/experiments/missing/card").status_code == 404
