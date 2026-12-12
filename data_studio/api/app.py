@@ -60,6 +60,7 @@ from ..pivot import PivotQuery, pivot_query
 from ..plugins import default_plugin_manager, load_plugins
 from ..project.manifest import safe_project_path
 from ..project.store import Project, ProjectError
+from ..publish import import_bundle, publish_project, verify_bundle
 from ..reporting import write_html_report
 from ..script import SCRIPT_FORMATS, generate_script
 from ..semantic import (
@@ -487,6 +488,46 @@ def create_app(
             raise ValueError("Monitoring 'use_pipeline' must be true or false.")
         return monitor_experiment(
             project(), experiment_id, dataset=dataset, use_pipeline=use_pipeline
+        )
+
+    # -- publish and share -------------------------------------------------
+
+    def absolute_path(value: Any, label: str) -> Path:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"A non-empty '{label}' path string is required.")
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ValueError(f"'{label}' must be an absolute path.")
+        return path
+
+    @app.post("/api/v1/publish", tags=["publish"])
+    def publish(payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("A publish request object is required.")
+        destination = absolute_path(payload.get("destination"), "destination")
+        result = publish_project(
+            project(),
+            destination,
+            include_datasets=bool(payload.get("include_datasets", True)),
+            include_reports=bool(payload.get("include_reports", True)),
+            overwrite=bool(payload.get("overwrite", False)),
+        )
+        return result.to_dict()
+
+    @app.post("/api/v1/publish/verify", tags=["publish"])
+    def verify_publish(payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("A verify request object is required.")
+        return verify_bundle(str(absolute_path(payload.get("bundle"), "bundle")))
+
+    @app.post("/api/v1/publish/import", tags=["publish"])
+    def import_publish(payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("An import request object is required.")
+        bundle = absolute_path(payload.get("bundle"), "bundle")
+        destination = absolute_path(payload.get("destination"), "destination")
+        return import_bundle(
+            bundle, destination, overwrite=bool(payload.get("overwrite", False))
         )
 
     # -- steps and pipeline ------------------------------------------------

@@ -15,7 +15,7 @@ added SVG charts, self-contained HTML reports, saved analyses with fingerprint i
 scheduled refresh and report artifacts. Phase 3A added the semantic model, the safe measure
 DSL, live dashboards with shared slicers and dashboard HTML export. Phase 3B added tile
 sorting and top-N, table data bars/heatmaps, saved views (bookmarks) and print/PNG export. The
-suite stands at 642 tests plus the frozen v0.38 gate.
+suite stands at 664 tests plus the frozen v0.38 gate.
 
 ---
 
@@ -511,7 +511,9 @@ validation lists; the workspace owns conditional formatting and the formula bar)
 - [x] Plugin API for steps and analyses — `data_studio.steps` / `data_studio.analyses` entry points loaded into the existing registries; broken plugins are recorded in `data-studio plugins` and the API, never raised. Sources, charts and targets are still open.
 - [x] Performance budget baseline (10M rows, <30s) — 10M-row DuckDB aggregation measured at ~0.2s; the benchmark lives with the Phase 5 work.
 - [x] API token authentication — `data-studio serve --token` or `DATA_STUDIO_API_TOKEN` guards `/api/*` (Bearer or `X-API-Token`); `/health` and the workspace stay open.
-- [ ] Accessibility, packaging/installer, collaboration/publish.
+- [x] Sharing and publishing — checksummed portable bundles (`publish`, `bundle-verify`, `bundle-import`, API endpoints) with path-safe extraction; bundles contain data and documents only.
+- [x] Accessibility pass — skip link, labelled controls/dialogs, decorative icons hidden, live regions, focus-visible outlines, plus a static audit test over the workspace HTML.
+- [ ] Packaging/installer and real-time collaboration.
 
 **Done when:** third-party steps can be installed safely and performance is measured, not claimed.
 

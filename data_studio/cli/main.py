@@ -46,6 +46,7 @@ from ..project.manifest import (
     verify_integrity,
 )
 from ..project.store import Project, ProjectError
+from ..publish import import_bundle, publish_project, verify_bundle
 from ..reporting import write_html_report
 from ..script import SCRIPT_FORMATS, generate_script
 from ..semantic import (
@@ -1389,6 +1390,62 @@ def _cmd_experiment_monitor(args: argparse.Namespace) -> int:
         return _fail(exc)
 
 
+def _cmd_publish(args: argparse.Namespace) -> int:
+    try:
+        with _open(args) as project:
+            result = publish_project(
+                project,
+                args.destination,
+                include_datasets=not args.no_datasets,
+                include_reports=not args.no_reports,
+                overwrite=args.overwrite,
+            )
+            if args.json:
+                _print_json(result.to_dict())
+                return 0
+            print(
+                f"Published {result.project!r}: {result.files} file(s), "
+                f"{result.bytes} bytes to {result.destination}"
+            )
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_bundle_verify(args: argparse.Namespace) -> int:
+    try:
+        report = verify_bundle(args.bundle)
+        if args.json:
+            _print_json(report)
+        else:
+            status = "OK" if report["ok"] else "PROBLEMS"
+            print(
+                f"Bundle {args.bundle}: {status} "
+                f"({report['files']} files, {report['bytes']} bytes)"
+            )
+            for problem in report["problems"]:
+                print(f"  - {problem}")
+        return 0 if report["ok"] else 1
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_bundle_import(args: argparse.Namespace) -> int:
+    try:
+        result = import_bundle(
+            args.bundle, args.destination, overwrite=args.overwrite
+        )
+        if args.json:
+            _print_json(result)
+            return 0
+        print(
+            f"Imported {result['files']} file(s) into {result['destination']}"
+        )
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -1983,6 +2040,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     experiment_monitor.add_argument("--json", action="store_true", help="Emit JSON.")
     experiment_monitor.set_defaults(handler=_cmd_experiment_monitor)
+
+    publish = subparsers.add_parser(
+        "publish", help="Write a portable project bundle (zip or folder)."
+    )
+    publish.add_argument("project", help="Project directory.")
+    publish.add_argument(
+        "destination", help="Bundle path (.zip) or folder, outside the project."
+    )
+    publish.add_argument(
+        "--no-datasets", action="store_true", help="Leave dataset files out."
+    )
+    publish.add_argument("--no-reports", action="store_true", help="Leave reports out.")
+    publish.add_argument(
+        "--overwrite", action="store_true", help="Replace an existing destination."
+    )
+    publish.add_argument("--json", action="store_true", help="Emit JSON.")
+    publish.set_defaults(handler=_cmd_publish)
+
+    bundle_verify = subparsers.add_parser(
+        "bundle-verify", help="Check a bundle's metadata and checksums."
+    )
+    bundle_verify.add_argument("bundle", help="Bundle zip or folder.")
+    bundle_verify.add_argument("--json", action="store_true", help="Emit JSON.")
+    bundle_verify.set_defaults(handler=_cmd_bundle_verify)
+
+    bundle_import = subparsers.add_parser(
+        "bundle-import", help="Verify and extract a bundle into a new project folder."
+    )
+    bundle_import.add_argument("bundle", help="Bundle zip or folder.")
+    bundle_import.add_argument("destination", help="New project folder.")
+    bundle_import.add_argument(
+        "--overwrite", action="store_true", help="Replace an existing destination."
+    )
+    bundle_import.add_argument("--json", action="store_true", help="Emit JSON.")
+    bundle_import.set_defaults(handler=_cmd_bundle_import)
 
     serve = subparsers.add_parser("serve", help="Run the local web application.")
     serve.add_argument("--host", default="127.0.0.1")

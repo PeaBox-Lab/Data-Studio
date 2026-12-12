@@ -68,7 +68,7 @@ Terminal equivalents live under `data-studio` (see `README.md`): `model-derive`,
 `model-set`, `date-table`, `dashboard-save`, `dashboard-render`, `dashboard-report`,
 `script`, `pivot` (via the API), `refresh --due`, `experiment-run`, `experiments`,
 `experiment-show`, `experiment-card`, `experiment-monitor`, `experiment-remove`,
-`plugins`.
+`plugins`, `publish`, `bundle-verify`, `bundle-import`.
 
 Handy new spots in the workspace:
 
@@ -77,3 +77,4 @@ Handy new spots in the workspace:
 - **Data → Preview → Conditional formatting** to colour cells once and forget: data bars, heatmap or highlight rules saved in the project. The desktop app adds **Lists…** to restrict a column to allowed values.
 - **Experiments** (new screen) to train a regression/classification model on the cleaned data, rank runs on the leaderboard and monitor drift against the saved profile. Runs live in the project under `experiments/`.
 - **Plugins** installed as Python packages appear automatically in `data-studio plugins` and extend the step/analysis catalogs.
+- **Share a project** with `data-studio publish .\project .\shared\demo.zip`, check it with `bundle-verify`, and open a copy with `bundle-import .\shared\demo.zip .\shared\demo-copy`. Bundles carry data and project documents only.

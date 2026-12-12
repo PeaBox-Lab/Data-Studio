@@ -363,6 +363,15 @@ Phase 5 turns the workbench into an extensible platform. The first slices are in
   `data_studio.analyses` entry points; a broken plugin is recorded in
   `data-studio plugins`, never raised. Plugin definitions land in the same registries
   the CLI, API and workspace already use.
+- **Portable bundles.** `data-studio publish` writes a zip (or folder) bundle with the
+  project manifest, datasets, pipeline, analyses, dashboards, model, formats,
+  experiments and reports plus a `BUNDLE.json` of SHA-256 checksums and a README.
+  `bundle-verify` checks every file, and `bundle-import` extracts a verified bundle into
+  a new project folder - paths are validated, so a malicious archive cannot escape the
+  destination. Bundles are data only; importing never executes code.
+- **Accessibility.** The workspace has a skip link, labelled form controls and dialogs,
+  decorative icons hidden from assistive technology, live regions for status messages
+  and focus-visible outlines, with a static audit test guarding the invariants.
 - **Optional API token.** `data-studio serve --token SECRET` (or
   `DATA_STUDIO_API_TOKEN`) protects every `/api/*` route; send `Authorization: Bearer
   SECRET` or `X-API-Token`. `/health` and the workspace page stay open, and the
@@ -373,6 +382,9 @@ data-studio experiment-run .\examples\demo --name "amount model" --target amount
 data-studio experiments .\examples\demo --task regression
 data-studio experiment-card .\examples\demo amount-model-1a2b3c4d --output exports\model-card.md
 data-studio experiment-monitor .\examples\demo amount-model-1a2b3c4d
+data-studio publish .\examples\demo .\shared\demo-bundle.zip
+data-studio bundle-verify .\shared\demo-bundle.zip
+data-studio bundle-import .\shared\demo-bundle.zip .\shared\demo-copy
 data-studio plugins
 data-studio serve --token local-secret
 ```
@@ -385,6 +397,9 @@ data-studio serve --token local-secret
 | `GET` | `/api/v1/experiments/{id}/card` | Markdown model card for a run. |
 | `POST` | `/api/v1/experiments/{id}/monitor` | PSI drift report against the saved profile. |
 | `GET` | `/api/v1/plugins` | Loaded plugins, errors and registered counts. |
+| `POST` | `/api/v1/publish` | Write a checksummed project bundle to an absolute path. |
+| `POST` | `/api/v1/publish/verify` | Verify a bundle's metadata and checksums. |
+| `POST` | `/api/v1/publish/import` | Extract a verified bundle into a new project folder. |
 
 A 10M-row DuckDB aggregation benchmark completes in well under a second on a laptop,
 far inside the 30-second performance budget; the benchmark script is part of the

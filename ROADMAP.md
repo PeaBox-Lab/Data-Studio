@@ -13,7 +13,7 @@ The goal is one local-first app that anyone can open without training: **import 
 | 0.5 | Done | **Reports** — Save analysis results as standalone HTML reports from the Analyze screen |
 | 0.6 | Done | **Workspace dashboards** — calendar & time intelligence (running total, YoY), drill-down + cross-filter, what-if parameters, scheduled dashboard refresh |
 | 0.7 | Done | **Phase 4** — formula bar (typed DSL, fill down, find/replace, TSV copy), Pivot view (rows/values/columns with per-value aggregations), conditional formatting (data bars, heatmap, highlight) persisted per dataset, desktop validation lists, Python/R code steps, and reproducible script export (Python or R) |
-| 0.8 | Done | **Phase 5 (first slices)** — ML experiment contract with holdout/k-fold evaluation, leaderboard, permutation importance, ROC AUC/log loss, confusion matrices, Markdown model cards, PSI drift monitoring, plugin API for steps/analyses, optional API tokens, and a 10M-row performance baseline |
+| 0.8 | Done | **Phase 5 (first slices)** — ML experiment contract with holdout/k-fold evaluation, leaderboard, permutation importance, ROC AUC/log loss, confusion matrices, Markdown model cards, PSI drift monitoring, plugin API for steps/analyses, optional API tokens, portable project bundles, an accessibility pass, and a 10M-row performance baseline |
 
 ## Phase 0.2 — Analyze (done)
 
@@ -111,6 +111,8 @@ Not exposed (requires a second dataset in project mode): join, union.
 - **Monitoring**: PSI drift report (stable/watch/drift) against the saved profile, persisted beside the experiment.
 - **Plugin API**: `data_studio.steps` / `data_studio.analyses` entry points, with broken plugins recorded instead of raised.
 - **API authentication**: optional bearer token (`serve --token` / `DATA_STUDIO_API_TOKEN`) over `/api/*`.
+- **Shareable bundles**: `publish` / `bundle-verify` / `bundle-import` with per-file SHA-256 metadata and path-safe extraction.
+- **Accessibility pass**: skip link, labelled controls and dialogs, decorative icons hidden, live regions, focus-visible outlines and a static audit test.
 - **Performance baseline**: 10M-row DuckDB aggregation in ~0.2s against a 30s budget.
 
 ## Later (optional)
