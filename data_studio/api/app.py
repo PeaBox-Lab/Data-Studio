@@ -641,13 +641,24 @@ def create_app(
         if not isinstance(destination, str) or not destination.strip():
             raise ValueError("An object with a 'destination' string is required.")
         active = project()
+        path = Path(destination)
+        if not path.is_absolute():
+            path = active.root / path
+        if bool(payload.get("workbook")):
+            # Every stored dataset becomes one worksheet of the workbook.
+            written = active.export_all_datasets_workbook(
+                path,
+                overwrite=bool(payload.get("overwrite", True)),
+            )
+            return {
+                "destination": str(written),
+                "workbook": True,
+                "sheets": list(active.dataset_ids()),
+            }
         result = active.run_pipeline(
             dataset_id=payload.get("dataset"),
             use_cache=bool(payload.get("use_cache", True)),
         )
-        path = Path(destination)
-        if not path.is_absolute():
-            path = active.root / path
         written = active.export(
             result,
             path,

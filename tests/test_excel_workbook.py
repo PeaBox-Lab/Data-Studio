@@ -237,6 +237,33 @@ def test_api_upload_workbook_and_describe(tmp_path: Path) -> None:
     assert single.json()["rows"] == 2
 
 
+def test_api_export_workbook(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path)
+    root = tmp_path / "ApiProj"
+    assert cli_main.main(["init", str(root), "--name", "Demo"]) == 0
+    client = TestClient(create_app(root))
+    uploaded = client.post(
+        "/api/v1/datasets",
+        params={"filename": "book.xlsx", "all_sheets": "true"},
+        content=path.read_bytes(),
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert uploaded.status_code == 201
+    exported = client.post(
+        "/api/v1/export",
+        json={"destination": "out.xlsx", "workbook": True},
+    )
+    assert exported.status_code == 200
+    body = exported.json()
+    assert body["workbook"] is True
+    assert set(body["sheets"]) == {"book__README", "book__Sales", "book__Regions"}
+    assert excel_sheets(root / "out.xlsx") == [
+        "book__README",
+        "book__Sales",
+        "book__Regions",
+    ]
+
+
 def test_desktop_core_workbook_roundtrip(tmp_path: Path) -> None:
     path = make_workbook(tmp_path)
     assert ui_core.excel_sheets(path) == ["README", "Sales", "Regions", "Empty"]

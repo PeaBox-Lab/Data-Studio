@@ -587,6 +587,75 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         return _fail(exc)
 
 
+def _cmd_analyze_many(args: argparse.Namespace) -> int:
+    """Run a batch plan; one bad analysis does not abort the rest.
+
+    Exit code is 1 when any entry failed, 0 when all succeeded.
+    """
+
+    try:
+        if args.plan:
+            payload = _read_json(args.plan)
+            requests = payload.get("analyses") if isinstance(payload, dict) else payload
+        elif args.analyses:
+            requests = [
+                {"analysis": name, "params": {}}
+                for name in _csv_list(args.analyses)
+            ]
+        else:
+            raise ValueError("Give --plan <file|-> or --analyses <name,name,...>.")
+        if not isinstance(requests, list) or not requests:
+            raise ValueError("The analysis plan must be a non-empty list.")
+        with _open(args) as project:
+            default_context = _analysis_context(project, args.dataset, args.raw)
+            results: list[dict[str, Any]] = []
+            for entry in requests:
+                if not isinstance(entry, dict):
+                    results.append(
+                        {
+                            "analysis": None,
+                            "status": "error",
+                            "error": "Each plan entry must be an object.",
+                        }
+                    )
+                    continue
+                if "dataset" in entry or "use_pipeline" in entry:
+                    raw = not bool(entry.get("use_pipeline", not args.raw))
+                    context = _analysis_context(project, entry.get("dataset"), raw)
+                else:
+                    context = default_context
+                outcome = DEFAULT_ANALYSIS_REGISTRY.run_many(context, [entry])[0]
+                if outcome["status"] == "ok":
+                    results.append(
+                        {
+                            "analysis": outcome["analysis"],
+                            "status": "ok",
+                            "result": outcome["result"].to_dict(),
+                        }
+                    )
+                else:
+                    results.append(outcome)
+            succeeded = sum(1 for item in results if item["status"] == "ok")
+            failed = len(results) - succeeded
+            if args.json:
+                _print_json(
+                    {"results": results, "succeeded": succeeded, "failed": failed}
+                )
+            else:
+                for item in results:
+                    if item["status"] == "ok":
+                        result = item["result"]
+                        print(f"OK    {result['title']}")
+                        if result.get("narrative"):
+                            print(f"      {result['narrative']}")
+                    else:
+                        print(f"ERROR {item.get('analysis')}: {item.get('error')}")
+                print(f"\n{succeeded} succeeded, {failed} failed.")
+        return 1 if failed else 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
 def _cmd_report(args: argparse.Namespace) -> int:
     try:
         params = _read_params(args.params)
@@ -1669,6 +1738,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze.add_argument("--json", action="store_true", help="Emit JSON.")
     analyze.set_defaults(handler=_cmd_analyze)
+
+    analyze_many = subparsers.add_parser(
+        "analyze-many",
+        help="Run several analyses from a plan; failures do not abort the batch.",
+    )
+    analyze_many.add_argument("project", help="Project directory.")
+    analyze_many.add_argument(
+        "--plan",
+        help="JSON plan: a list of {analysis, params} objects, or {analyses: [...]}; @file or -.",
+    )
+    analyze_many.add_argument(
+        "--analyses",
+        help="Comma-separated analysis names to run with default parameters.",
+    )
+    analyze_many.add_argument("--dataset", help="Override the dataset.")
+    analyze_many.add_argument(
+        "--raw",
+        action="store_true",
+        help="Analyse the raw dataset instead of the pipeline output.",
+    )
+    analyze_many.add_argument("--json", action="store_true", help="Emit JSON.")
+    analyze_many.set_defaults(handler=_cmd_analyze_many)
 
     report = subparsers.add_parser(
         "report", help="Run an analysis and export a self-contained HTML report."

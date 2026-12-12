@@ -124,6 +124,15 @@ def test_analysis_run_and_proportion_blank_option(window) -> None:
     assert "proportion" in window.result_box.toPlainText().lower()
 
 
+def test_result_tabs_visibility(window) -> None:
+    assert _select_list_item(window, window.analysis_list, "descriptive_stats")
+    window._on_analysis_selected(window.analysis_list.currentItem())
+    window._on_run_analysis()
+    assert window.result_tabs.isTabVisible(1)  # Tables
+    assert not window.result_tabs.isTabVisible(2)  # Charts: none emitted
+    assert window.result_tabs.tabText(0) == "Result"
+
+
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:
     frame = pd.DataFrame(
         {

@@ -238,6 +238,36 @@ def test_suggestions_give_distinct_crosstab_columns() -> None:
     assert suggested == {"time": "Subscription Date", "value": "Index"}
 
 
+def test_cli_analyze_many_partial_failure(tmp_path: Path) -> None:
+    import importlib
+    import json
+
+    cli_main = importlib.import_module("data_studio.cli.main")
+    source = tmp_path / "customers.csv"
+    customers_like(300).to_csv(source, index=False)
+    root = tmp_path / "proj"
+    assert cli_main.main(["init", str(root)]) == 0
+    assert cli_main.main(["add-dataset", str(root), str(source), "--id", "customers"]) == 0
+    plan = tmp_path / "plan.json"
+    plan.write_text(
+        json.dumps(
+            [
+                {"analysis": "descriptive_stats", "params": {"columns": ["Index"]}},
+                {"analysis": "correlation", "params": {"columns": ["Index"]}},
+                {"analysis": "value_counts", "params": {"column": "Country"}},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    # One failure (correlation needs 2 numeric) -> exit 1, others still ran.
+    assert (
+        cli_main.main(
+            ["analyze-many", str(root), "--plan", f"@{plan}", "--raw", "--json"]
+        )
+        == 1
+    )
+
+
 def test_quick_profile_on_customers_shape() -> None:
     frame = customers_like(3000)
     plan = quick_profile_plan(frame)

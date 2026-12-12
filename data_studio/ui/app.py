@@ -1263,55 +1263,44 @@ class MainWindow(QMainWindow):
         self._metrics_label.setWordWrap(True)
         detail_layout.addWidget(self._metrics_label)
 
-        result_label = QLabel("Result")
-        result_label.setObjectName("cardTitle")
-        detail_layout.addWidget(result_label)
         self.result_box = QPlainTextEdit()
         self.result_box.setReadOnly(True)
-        self.result_box.setMinimumHeight(90)
-        self.result_box.setMaximumHeight(180)
+        self.result_box.setMinimumHeight(110)
         self.result_box.setPlaceholderText(
             "Your plain-language result will appear here."
         )
         self.result_box.setToolTip("Plain-language result; copy with Ctrl+C")
-        detail_layout.addWidget(self.result_box)
 
-        self.result_table_label = QLabel("Result table")
-        self.result_table_label.setObjectName("cardTitle")
-        self.result_table_label.setVisible(False)
-        detail_layout.addWidget(self.result_table_label)
         self.result_table_scroll = QScrollArea()
         self.result_table_scroll.setWidgetResizable(True)
         self.result_table_scroll.setMinimumHeight(150)
-        self.result_table_scroll.setMaximumHeight(320)
         self.result_table_scroll.setFrameShape(QFrame.NoFrame)
-        self.result_table_scroll.setVisible(False)
         self.result_table_container = QWidget()
         self.result_table_container_layout = QVBoxLayout(self.result_table_container)
         self.result_table_scroll.setWidget(self.result_table_container)
-        detail_layout.addWidget(self.result_table_scroll)
 
-        self.diag_label = QLabel("Diagnostics / warnings")
-        self.diag_label.setObjectName("cardTitle")
-        self.diag_label.setVisible(False)
-        detail_layout.addWidget(self.diag_label)
         self._diag_box = QPlainTextEdit()
         self._diag_box.setReadOnly(True)
-        self._diag_box.setMaximumHeight(120)
-        self._diag_box.setVisible(False)
+        self._diag_box.setMinimumHeight(110)
         self._diag_box.setToolTip("Machine-readable diagnostics and warnings")
-        detail_layout.addWidget(self._diag_box)
 
         self._charts_scroll = QScrollArea()
         self._charts_scroll.setWidgetResizable(True)
         self._charts_scroll.setMinimumHeight(160)
-        self._charts_scroll.setMaximumHeight(320)
         self._charts_scroll.setFrameShape(QFrame.NoFrame)
-        self._charts_scroll.setVisible(False)
         self._charts_container = QWidget()
         self._charts_layout = QVBoxLayout(self._charts_container)
         self._charts_scroll.setWidget(self._charts_container)
-        detail_layout.addWidget(self._charts_scroll)
+
+        self.result_tabs = QTabWidget()
+        self.result_tabs.setAccessibleName("Analysis results")
+        self.result_tabs.addTab(self.result_box, "Result")
+        self.result_tabs.addTab(self.result_table_scroll, "Tables")
+        self.result_tabs.addTab(self._charts_scroll, "Charts")
+        self.result_tabs.addTab(self._diag_box, "Diagnostics")
+        for tab_index in (1, 2, 3):
+            self.result_tabs.setTabVisible(tab_index, False)
+        detail_layout.addWidget(self.result_tabs, 1)
         detail_layout.addStretch(1)
 
         detail_scroll = QScrollArea()
@@ -1574,9 +1563,8 @@ class MainWindow(QMainWindow):
         )
         if hasattr(self, "_diag_box"):
             self._diag_box.setPlainText(message)
-            self._diag_box.setVisible(True)
-            if hasattr(self, "diag_label"):
-                self.diag_label.setVisible(True)
+            if hasattr(self, "result_tabs"):
+                self.result_tabs.setTabVisible(3, True)
         if hasattr(self, "_metrics_label"):
             self._metrics_label.setText("")
         self.statusBar().showMessage(f"{title} failed: {message}", 8000)
@@ -1691,9 +1679,8 @@ class MainWindow(QMainWindow):
             self._render_charts(tuple(charts))
             if diag_lines:
                 self._diag_box.setPlainText("\n".join(diag_lines))
-                self._diag_box.setVisible(True)
-                if hasattr(self, "diag_label"):
-                    self.diag_label.setVisible(True)
+                if hasattr(self, "result_tabs"):
+                    self.result_tabs.setTabVisible(3, True)
         self.statusBar().showMessage(
             f"Quick profile done: {succeeded}/{len(outcomes)} analyses ran.", 8000
         )
@@ -1741,9 +1728,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_diag_box"):
             self._diag_box.setPlainText("\n".join(diag_parts) if diag_parts else "")
             has_diags = bool(diag_parts)
-            self._diag_box.setVisible(has_diags)
-            if hasattr(self, "diag_label"):
-                self.diag_label.setVisible(has_diags)
+            if hasattr(self, "result_tabs"):
+                self.result_tabs.setTabVisible(3, has_diags)
 
         # Render tables if present
         self._render_result_tables(result)
@@ -1761,9 +1747,8 @@ class MainWindow(QMainWindow):
 
         tables = result.tables or ()
         if not tables:
-            self.result_table_scroll.setVisible(False)
-            if hasattr(self, "result_table_label"):
-                self.result_table_label.setVisible(False)
+            if hasattr(self, "result_tabs"):
+                self.result_tabs.setTabVisible(1, False)
             return
 
         MAX_ROWS = 200
@@ -1809,9 +1794,8 @@ class MainWindow(QMainWindow):
             self.result_table_container_layout.addWidget(meta)
 
         self.result_table_container_layout.addStretch(1)
-        self.result_table_scroll.setVisible(True)
-        if hasattr(self, "result_table_label"):
-            self.result_table_label.setVisible(True)
+        if hasattr(self, "result_tabs"):
+            self.result_tabs.setTabVisible(1, True)
 
     def _render_charts(self, charts: Any) -> None:
         """Render kernel ChartSpec charts as images on the Analyze page."""
@@ -1851,7 +1835,8 @@ class MainWindow(QMainWindow):
                 continue
 
         self._charts_layout.addStretch(1)
-        self._charts_scroll.setVisible(rendered > 0)
+        if hasattr(self, "result_tabs"):
+            self.result_tabs.setTabVisible(2, rendered > 0)
 
     def _on_save_analysis_report(self) -> None:
         """Save the last analysis (or quick-profile batch) as an HTML report."""
