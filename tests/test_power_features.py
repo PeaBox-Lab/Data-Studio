@@ -253,6 +253,41 @@ def test_append_files_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert "Appended 2 file(s)" in capsys.readouterr().out
 
 
+def test_pivot_multi_step(engine: DuckDBEngine) -> None:
+    sales = pd.DataFrame(
+        {
+            "region": ["North", "North", "South", "South"],
+            "quarter": ["Q1", "Q2", "Q1", "Q2"],
+            "amount": [10.0, 20.0, 5.0, 7.0],
+            "units": [1, 2, 3, 4],
+        }
+    )
+    table = engine.from_pandas(sales)
+    context = StepContext(engine, {})
+    table = DEFAULT_REGISTRY.apply(
+        "pivot_multi",
+        context,
+        table,
+        {
+            "rows": ["region"],
+            "columns": "quarter",
+            "values": [
+                {"column": "amount", "function": "sum", "label": "Sales"},
+                {"column": "units", "function": "sum", "label": "Units"},
+            ],
+        },
+    )
+    assert table.schema.names == (
+        "region",
+        "Sales | Q1",
+        "Sales | Q2",
+        "Units | Q1",
+        "Units | Q2",
+    )
+    rows = {row[0]: row for row in table.preview(10).rows}
+    assert rows["North"][1:] == (10.0, 20.0, 1, 2)
+
+
 def test_desktop_load_appended(tmp_path: Path) -> None:
     a = tmp_path / "a.csv"
     a.write_text("id,v\n1,10\n", encoding="utf-8")

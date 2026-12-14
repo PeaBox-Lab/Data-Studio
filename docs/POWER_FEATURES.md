@@ -3,8 +3,8 @@
 What the three reference tools teach about **data processing** (shaping data
 before analysis), and where each capability lives here. Kernel first: every
 item is a declarative, recorded step or a typed measure — the same numbers in
-the desktop app, web workspace, CLI and API. Registry now holds **46 steps**
-(44 in the desktop scratch app; join/union stay project-only) and **17
+the desktop app, web workspace, CLI and API. Registry now holds **47 steps**
+(45 in the desktop scratch app; join/union stay project-only) and **17
 analyses**.
 
 ## Excel / Power Query
@@ -16,7 +16,7 @@ analyses**.
 | Append queries (stack tables) | `union` step (project datasets) / append-files |
 | Merge queries, XLOOKUP / VLOOKUP / INDEX+MATCH | `join` step (project datasets, cardinality-checked); `lookup_column` step for first-match lookups within one table |
 | Unpivot columns (wide → long) | `unpivot` step |
-| Pivot (long → wide) | `pivot` step (+ Pivot view in web; see gap below) |
+| Pivot (long → wide) | `pivot` step (single value) and `pivot_multi` step (several values/aggregations — the web Pivot view as a pipeline step) |
 | Fill down / fill up (merged/group headers) | `fill_down` / `fill_up` steps and `fill_missing` with `ffill`/`bfill`, now with optional `partition_by` so filling restarts per group |
 | Remove duplicates | `deduplicate` (keep first/last, optional order) |
 | Remove errors / blanks, replace values | `drop_missing`, `cast` with `try_cast` (errors → nulls), `replace_values` exact-mapping step |
@@ -68,7 +68,6 @@ analyses**.
 ## Deliberate non-goals / roadmap gaps
 
 - **Transpose as one step** — compose unpivot+pivot; a typed transpose is lossy everywhere.
-- **Multi-value pivot in a pipeline step** — the web Pivot *view* supports many values; promoting it to a step is R3 work.
 - **General LOD measures and set algebra** — R5 in `docs/REVAMP_ROADMAP.md`.
 - **Per-column sort directions** — added via `sort` step `directions` param (e.g. `["asc","desc"]`).
 - **Grouped fill-down** — added via `partition_by` on fill steps (see above).

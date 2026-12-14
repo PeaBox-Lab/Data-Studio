@@ -1,4 +1,9 @@
-"""Pivot and unpivot steps."""
+"""Pivot and unpivot steps.
+
+``pivot`` is the simple single-value DuckDB PIVOT. ``pivot_multi`` promotes
+the web Pivot view's conditional-aggregate engine (multiple values, each
+with its own aggregation) into a pipeline step by compiling the same SQL.
+"""
 
 from __future__ import annotations
 
@@ -67,6 +72,44 @@ def _unpivot(
     return as_table(context, sql, table)
 
 
+def _pivot_multi(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    from ..pivot import PivotError, PivotQuery, PivotValue, build_pivot_sql
+
+    raw_values = params["values"] or ()
+    values = []
+    for item in raw_values:
+        if not isinstance(item, Mapping):
+            raise StepError("Each pivot value must be an object with column/function.")
+        aggregation = str(item.get("aggregation") or item.get("function") or "sum")
+        column = item.get("column")
+        if aggregation == "count" and column in (None, "*", ""):
+            column = None
+        values.append(
+            PivotValue(
+                column=str(column) if column is not None else None,
+                aggregation=aggregation,
+                label=item.get("label") or item.get("output"),
+            )
+        )
+    try:
+        query = PivotQuery(
+            rows=tuple(params["rows"] or ()),
+            columns=params["columns"],
+            values=tuple(values),
+            limit=params["limit"],
+        )
+        sql, _aliases, _rows, _values, _pivot_values = build_pivot_sql(
+            context.engine, table, query
+        )
+    except PivotError as exc:
+        raise StepError(str(exc)) from exc
+    return as_table(context, sql, table)
+
+
 STEPS = (
     StepDefinition(
         name="pivot",
@@ -124,6 +167,44 @@ STEPS = (
             ),
         ),
         compile=_unpivot,
+    ),
+    StepDefinition(
+        name="pivot_multi",
+        title="Pivot with multiple values",
+        category="reshape",
+        description=(
+            "Excel-style pivot: row fields, one pivot column, and several "
+            "aggregations side by side (the web Pivot view as a pipeline step)."
+        ),
+        params=(
+            StepParam(
+                "rows",
+                "columns",
+                required=False,
+                default=(),
+                description="Row fields identifying each output row.",
+            ),
+            StepParam(
+                "columns",
+                "column",
+                required=False,
+                default=None,
+                description="Pivot column whose values become headers; omit for totals only.",
+            ),
+            StepParam(
+                "values",
+                "aggregations",
+                description="Aggregations as {column, function, label?} objects.",
+            ),
+            StepParam(
+                "limit",
+                "integer",
+                required=False,
+                default=None,
+                description="Maximum output rows.",
+            ),
+        ),
+        compile=_pivot_multi,
     ),
 )
 

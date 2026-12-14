@@ -44,6 +44,7 @@ FRIENDLY_NAMES = {
     "group_aggregate": "Group and aggregate",
     "value_counts": "Count and percentage",
     "pivot": "Pivot wider (values -> columns)",
+    "pivot_multi": "Pivot with multiple values",
     "unpivot": "Unpivot (columns -> rows)",
     "window": "Window function (lag, rank, cumulative...)",
     "sample": "Sample rows",

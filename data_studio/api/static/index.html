@@ -605,7 +605,7 @@
   <div class="shell">
     <header class="topbar">
       <div class="page-heading">
-        <h1 id="viewTitle">Overview</h1>
+        <h1 id="viewTitle" tabindex="-1">Overview</h1>
         <p id="viewSubtitle">Workspace summary and next actions.</p>
       </div>
       <div class="topbar-actions">
@@ -713,6 +713,15 @@
                 <div id="schemaTable" class="table-wrap"><p class="empty">Select a dataset.</p></div>
               </div>
               <div data-datapanel="preview" id="previewPane" hidden>
+                <p class="hint">Rows shown
+                  <select id="previewLimit" aria-label="Preview row limit">
+                    <option value="50">50</option>
+                    <option value="100" selected>100</option>
+                    <option value="500">500</option>
+                    <option value="1000">1000</option>
+                  </select>
+                  <span id="previewNote"></span>
+                </p>
                 <div id="previewTable"><p class="empty">Select a dataset.</p></div>
                 <details class="format-details" id="formatDetails">
                   <summary>Conditional formatting <span class="pill gray" id="formatCount">0</span></summary>
@@ -1565,6 +1574,11 @@ function closeDialog(id) {
 const EXPLORE_VIEWS = { analyze: "analyze", pivot: "pivot", experiments: "experiments" };
 const LIBRARY_VIEWS = { saved: "saved", export: "export", library: "saved" };
 
+function hashView() {
+  const name = window.location.hash.slice(1);
+  return VIEW_META[name] ? name : null;
+}
+
 function navigate(view) {
   let panelView = view;
   let navView = view;
@@ -1605,6 +1619,10 @@ function navigate(view) {
   }
   document.getElementById("viewTitle").textContent = title;
   document.getElementById("viewSubtitle").textContent = subtitle;
+  if (window.location.hash !== `#${panelView}`) {
+    window.history.replaceState(null, "", `#${panelView}`);
+  }
+  document.getElementById("viewTitle").focus({ preventScroll: true });
   if (panelView === "data") renderData();
   if (panelView === "prepare") renderPipeline();
   if (panelView === "analyze") renderAnalysisResult();
@@ -1760,13 +1778,18 @@ async function refreshDatasets() {
   }
 }
 
+function previewLimit() {
+  const value = Number(document.getElementById("previewLimit")?.value || 100);
+  return Number.isInteger(value) && value > 0 ? value : 100;
+}
+
 async function selectDataset(datasetId, silent = false) {
   state.selectedDataset = datasetId;
   renderDatasets();
   try {
     const [schema, preview] = await Promise.all([
       api(`/api/v1/datasets/${encodeURIComponent(datasetId)}/schema`),
-      api(`/api/v1/datasets/${encodeURIComponent(datasetId)}/preview?limit=100`)
+      api(`/api/v1/datasets/${encodeURIComponent(datasetId)}/preview?limit=${previewLimit()}`)
     ]);
     state.schema = schema;
     state.preview = preview;
@@ -1854,6 +1877,14 @@ function renderPreview() {
     state.preview.rows,
     { formats: rules }
   ));
+  const note = document.getElementById("previewNote");
+  if (note) {
+    const entry = (state.datasets || []).find((item) => item.id === state.selectedDataset);
+    const shown = state.preview.rows.length;
+    note.textContent = entry && entry.rows > shown
+      ? `— showing first ${shown.toLocaleString()} of ${entry.rows.toLocaleString()} rows`
+      : `— showing ${shown.toLocaleString()} rows`;
+  }
 }
 
 function loadFormatsFor(datasetId) {
@@ -4899,6 +4930,13 @@ function bindEvents() {
   document.querySelectorAll("[data-library-tab]").forEach((button) => {
     button.addEventListener("click", () => navigate(button.dataset.libraryTab));
   });
+  window.addEventListener("hashchange", () => {
+    const view = hashView();
+    if (view && view !== state.view) navigate(view);
+  });
+  document.getElementById("previewLimit")?.addEventListener("change", () => {
+    if (state.selectedDataset) selectDataset(state.selectedDataset, true);
+  });
   document.querySelectorAll("[data-goto]").forEach((button) => {
     button.addEventListener("click", () => navigate(button.dataset.goto));
   });
@@ -5284,7 +5322,7 @@ function buildTable(columns, rows, options) {
   bindEvents();
   const saved = localStorage.getItem("dataStudio.path");
   if (saved) document.getElementById("projectPath").value = saved;
-  navigate("overview");
+  navigate(hashView() || "overview");
   try {
     const [operations, analyses, meta] = await Promise.all([
       api("/api/v1/operations"),

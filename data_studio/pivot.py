@@ -241,12 +241,16 @@ def _alias(name: str) -> str:
     return cleaned or "value"
 
 
-def pivot_query(
+def build_pivot_sql(
     engine: Any,
     table: Any,
     query: PivotQuery,
-) -> PivotResult:
-    """Execute a pivot against a DuckDB table and return typed rows."""
+) -> tuple[str, tuple[str, ...], tuple[str, ...], tuple[PivotValue, ...], list[Any]]:
+    """Validate a pivot and compile it to one DuckDB SQL statement.
+
+    Returns ``(sql, aliases, row_columns, values, pivot_values)`` so pipeline
+    steps can reuse the exact web Pivot semantics as lazy SQL.
+    """
 
     if not isinstance(query, PivotQuery):
         raise TypeError("pivot_query expects a PivotQuery.")
@@ -289,7 +293,6 @@ def pivot_query(
             raise PivotError(f"Filter column {field_name!r} does not exist.")
         where += (" AND " if where else " WHERE ") + _condition(q(field_name), item)
 
-    started = time.perf_counter()
     pivot_values = (
         _distinct(engine, table.sql, pivot_column) if pivot_column else [None]
     )
@@ -350,6 +353,18 @@ def pivot_query(
     if query.limit is not None:
         sql += f" LIMIT {int(query.limit)}"
 
+    return sql, tuple(aliases), rows, tuple(values), pivot_values
+
+
+def pivot_query(
+    engine: Any,
+    table: Any,
+    query: PivotQuery,
+) -> PivotResult:
+    """Execute a pivot against a DuckDB table and return typed rows."""
+
+    started = time.perf_counter()
+    sql, aliases, rows, values, pivot_values = build_pivot_sql(engine, table, query)
     try:
         raw_rows = engine.query(sql)
     except Exception as exc:  # EngineError carries the database message
@@ -387,5 +402,6 @@ __all__ = [
     "PivotQuery",
     "PivotResult",
     "PivotValue",
+    "build_pivot_sql",
     "pivot_query",
 ]
