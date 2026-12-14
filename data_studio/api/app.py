@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 from contextlib import suppress
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -88,6 +91,116 @@ _FALLBACK_HTML = """<!doctype html>
 </body></html>
 """
 
+# Statement keywords that are never accepted by the ad-hoc SQL endpoint. The
+# endpoint also runs every statement in a rolled-back transaction, so this list
+# is a friendly guardrail rather than the only line of defence. Quote an
+# identifier (for example "set") if it happens to collide with a keyword.
+_FORBIDDEN_SQL_TOKENS = frozenset(
+    {
+        "alter",
+        "attach",
+        "call",
+        "checkpoint",
+        "copy",
+        "create",
+        "delete",
+        "detach",
+        "drop",
+        "export",
+        "force",
+        "import",
+        "insert",
+        "install",
+        "load",
+        "pragma",
+        "reset",
+        "set",
+        "truncate",
+        "update",
+        "vacuum",
+    }
+)
+
+
+def _strip_sql_noise(sql: str) -> str:
+    """Blank out comments and quoted text so keywords can be inspected."""
+
+    out: list[str] = []
+    index = 0
+    length = len(sql)
+    while index < length:
+        char = sql[index]
+        if char in "'\"":
+            quote = char
+            index += 1
+            while index < length:
+                if sql[index] == quote:
+                    if index + 1 < length and sql[index + 1] == quote:
+                        index += 2  # escaped quote
+                        continue
+                    index += 1
+                    break
+                index += 1
+            out.append(" ")
+        elif char == "-" and index + 1 < length and sql[index + 1] == "-":
+            while index < length and sql[index] != "\n":
+                index += 1
+            out.append(" ")
+        elif char == "/" and index + 1 < length and sql[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (
+                sql[index] == "*" and sql[index + 1] == "/"
+            ):
+                index += 1
+            index = min(length, index + 2)
+            out.append(" ")
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+def validate_read_sql(sql: Any) -> str:
+    """Validate one ad-hoc SQL statement and return it trimmed.
+
+    Only a single ``SELECT``/``WITH`` statement is accepted. The check inspects
+    the statement with comments and quoted literals removed, so a string such as
+    ``'drop'`` never trips the keyword guard.
+    """
+
+    if not isinstance(sql, str) or not sql.strip():
+        raise ValueError("A non-empty 'sql' string is required.")
+    statement = sql.strip()
+    if statement.endswith(";"):
+        statement = statement[:-1].rstrip()
+    if not statement:
+        raise ValueError("A non-empty 'sql' string is required.")
+    structure = _strip_sql_noise(statement)
+    if ";" in structure:
+        raise ValueError("Only a single SQL statement is allowed.")
+    if not re.match(r"(?is)^\s*(select|with)\b", structure):
+        raise ValueError("Only SELECT or WITH queries are allowed.")
+    for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", structure):
+        if token.casefold() in _FORBIDDEN_SQL_TOKENS:
+            raise ValueError(
+                f"SQL keyword {token.upper()!r} is not allowed in an API query."
+            )
+    return statement
+
+
+def _json_cell(value: Any) -> Any:
+    """Coerce a DuckDB value to a JSON-safe scalar."""
+
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (date, datetime, time)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.hex()
+    return str(value)
+
 
 def _workspace_html() -> str:
     path = _STATIC_DIR / "index.html"
@@ -121,7 +234,9 @@ def create_app(
         version=__version__,
         description=(
             "Local API for the Data Studio workbench: project storage, dataset import, "
-            "schemas, previews, pipeline editing, execution and export."
+            "schemas, previews and profiles, pipeline editing, execution and export, "
+            "typed analyses and reports, semantic models, dashboards, experiments, "
+            "publishing and ad-hoc read-only SQL."
         ),
     )
     app.add_middleware(
@@ -305,6 +420,8 @@ def create_app(
                 "dashboards": True,
                 "experiments": True,
                 "plugins": True,
+                "dataset_profiles": True,
+                "sql_query": True,
             },
             "operations": len(DEFAULT_REGISTRY),
             "analysis_operations": len(DEFAULT_ANALYSIS_REGISTRY),
@@ -425,6 +542,44 @@ def create_app(
         return {
             "schema": data.schema.to_dict(),
             "rows": [list(row) for row in data.rows],
+        }
+
+    @app.get("/api/v1/datasets/{dataset_id}/profile", tags=["datasets"])
+    def dataset_profile(
+        dataset_id: str,
+        use_pipeline: bool = Query(
+            True, description="Profile the prepared pipeline output (default) or the raw dataset."
+        ),
+        missing_threshold: float = Query(5.0, ge=0, le=100),
+        check_duplicates: bool = Query(True),
+    ) -> dict[str, Any]:
+        """One-call column profile: types, roles, missing values, ranges, duplicates."""
+
+        context = project().analysis_context(
+            dataset_id=dataset_id, use_pipeline=use_pipeline
+        )
+        result = DEFAULT_ANALYSIS_REGISTRY.run(
+            "quality_profile",
+            context,
+            {
+                "missing_threshold": missing_threshold,
+                "check_duplicates": check_duplicates,
+            },
+        )
+        columns: list[dict[str, Any]] = []
+        if result.primary_table is not None:
+            table = result.primary_table
+            columns = [
+                dict(zip(table.columns, row, strict=True)) for row in table.rows
+            ]
+        return {
+            "dataset": context.dataset,
+            "use_pipeline": use_pipeline,
+            "schema": context.table.schema.to_dict(),
+            "columns": columns,
+            "totals": dict(result.metrics),
+            "diagnostics": [item.to_dict() for item in result.diagnostics],
+            "narrative": result.narrative,
         }
 
     @app.get("/api/v1/datasets/{dataset_id}/format", tags=["datasets"])
@@ -765,6 +920,59 @@ def create_app(
             table = active.dataset_table(target)
         query = PivotQuery.from_dict(payload.get("query", payload))
         return pivot_query(active.engine, table, query).to_dict()
+
+    # -- ad-hoc SQL --------------------------------------------------------
+
+    @app.post("/api/v1/query/sql", tags=["query"])
+    def run_sql(payload: dict[str, Any]) -> dict[str, Any]:
+        """Run one read-only SQL statement against the prepared data.
+
+        The prepared table is exposed as ``_src``::
+
+            {"sql": "SELECT region, sum(amount) AS total FROM _src GROUP BY 1"}
+
+        Only a single ``SELECT``/``WITH`` statement is accepted, and the
+        statement runs inside a transaction that is always rolled back, so it
+        cannot change the project.
+        """
+
+        if not isinstance(payload, dict):
+            raise ValueError("A SQL query object is required.")
+        statement = validate_read_sql(payload.get("sql"))
+        dataset = payload.get("dataset")
+        if dataset is not None and not isinstance(dataset, str):
+            raise ValueError("'dataset' must be a string or null.")
+        use_pipeline = bool(payload.get("use_pipeline", True))
+        limit = payload.get("limit", 1000)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("'limit' must be an integer between 1 and 10000.")
+        active = project()
+        if use_pipeline:
+            table = active.run_pipeline(dataset_id=dataset, count_rows=False).table
+        else:
+            target = dataset or active.manifest.active_dataset
+            if not target:
+                raise ValueError("The project has no active dataset.")
+            table = active.dataset_table(target)
+        wrapped = (
+            f"WITH _src AS ({table.sql})\n"
+            f"SELECT * FROM (\n{statement}\n) AS _query LIMIT {limit + 1}"
+        )
+        started = perf_counter()
+        columns, raw_rows = table.engine.query_read_only(wrapped)
+        elapsed_ms = round((perf_counter() - started) * 1000, 2)
+        rows = [[_json_cell(value) for value in row] for row in raw_rows[:limit]]
+        return {
+            "dataset": table.name or dataset or active.manifest.active_dataset,
+            "use_pipeline": use_pipeline,
+            "sql": statement,
+            "columns": columns,
+            "rows": rows,
+            "row_count": len(rows),
+            "limit": limit,
+            "truncated": len(raw_rows) > limit,
+            "elapsed_ms": elapsed_ms,
+        }
 
     # -- analyses ----------------------------------------------------------
 
