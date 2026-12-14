@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from ..engine.duckdb_engine import sql_literal
 from ..kernel.schema import TableSchema
 from .dsl import CompiledMeasure, MeasureError
-from .model import GRAIN_PERIODS, SemanticError, SemanticModel
+from .model import GRAIN_PERIODS, Relationship, SemanticError, SemanticModel
 
 if TYPE_CHECKING:
     from ..project.store import Project
@@ -365,7 +365,7 @@ class SemanticEngine:
 
     # -- join planner ------------------------------------------------------
 
-    def _relationship(self, left: str, right: str):
+    def _relationship(self, left: str, right: str) -> Relationship:
         for relationship in self.model.relationships:
             if {relationship.from_table, relationship.to_table} == {left, right}:
                 return relationship

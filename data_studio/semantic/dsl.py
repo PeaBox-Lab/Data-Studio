@@ -261,25 +261,21 @@ class _Parser:
 
     def _expression(self) -> _Node:
         node = self._term()
-        while (
-            self.stream.peek()
-            and self.stream.peek()[0] == "op"
-            and self.stream.peek()[1] in ("+", "-")
-        ):
+        while True:
+            token = self.stream.peek()
+            if token is None or token[0] != "op" or token[1] not in ("+", "-"):
+                return node
             operator = self.stream.pop()[1]
             node = _Binary(operator, node, self._term())
-        return node
 
     def _term(self) -> _Node:
         node = self._factor()
-        while (
-            self.stream.peek()
-            and self.stream.peek()[0] == "op"
-            and self.stream.peek()[1] in ("*", "/")
-        ):
+        while True:
+            token = self.stream.peek()
+            if token is None or token[0] != "op" or token[1] not in ("*", "/"):
+                return node
             operator = self.stream.pop()[1]
             node = _Binary(operator, node, self._factor())
-        return node
 
     def _factor(self) -> _Node:
         token = self.stream.peek()
@@ -359,15 +355,17 @@ class _Parser:
         return _Aggregate(func, column, condition)
 
     def _condition(self) -> _Condition:
-        left = self._comparison()
-        while (
-            self.stream.peek()
-            and self.stream.peek()[0] == "ident"
-            and self.stream.peek()[1].lower() in ("and", "or")
-        ):
+        left: _Condition = self._comparison()
+        while True:
+            token = self.stream.peek()
+            if (
+                token is None
+                or token[0] != "ident"
+                or token[1].lower() not in ("and", "or")
+            ):
+                return left
             operator = self.stream.pop()[1].lower()
             left = _Boolean(operator, left, self._comparison())
-        return left
 
     def _comparison(self) -> _Comparison:
         column = _Column(self.stream.expect_ident())

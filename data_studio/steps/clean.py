@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from ..engine.duckdb_engine import DuckDBTable
@@ -197,7 +197,9 @@ def _flag_duplicates(
     return as_table(context, sql, table)
 
 
-def _fill_direction(method: str):
+def _fill_direction(
+    method: str,
+) -> Callable[[StepContext, DuckDBTable, Mapping[str, Any]], DuckDBTable]:
     def compile_fill(
         context: StepContext,
         table: DuckDBTable,

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 def _frame_for(project: Project, spec: ExperimentSpec) -> tuple[Any, str, str]:
     """Return (frame, dataset id, table fingerprint) for a spec."""
 
+    dataset_id: str | None
     if spec.use_pipeline:
         run = project.run_pipeline(dataset_id=spec.dataset, count_rows=False)
         table = run.table
@@ -31,6 +32,7 @@ def _frame_for(project: Project, spec: ExperimentSpec) -> tuple[Any, str, str]:
         if not dataset_id:
             raise ExperimentError("The project has no active dataset.")
         table = project.dataset_table(dataset_id)
+    assert dataset_id is not None
     return table.to_pandas(), dataset_id, table.fingerprint()
 
 

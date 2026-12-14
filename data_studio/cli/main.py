@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..analysis import DEFAULT_ANALYSIS_REGISTRY, AnalysisContext
 from ..analysis.saved import SCHEDULES, SavedAnalysisStore
@@ -269,10 +269,10 @@ def _cmd_add_dataset(args: argparse.Namespace) -> int:
                 "Multiple sources need --append to combine them into one dataset."
             )
         with _open(args) as project:
+            sheet: str | int = args.sheet
+            if isinstance(sheet, str) and sheet.isdigit():
+                sheet = int(sheet)
             if args.append and len(sources) > 1:
-                sheet: str | int = args.sheet
-                if isinstance(sheet, str) and sheet.isdigit():
-                    sheet = int(sheet)
                 entry = project.add_appended_dataset(
                     [Path(source) for source in sources],
                     dataset_id=args.id,
@@ -310,9 +310,6 @@ def _cmd_add_dataset(args: argparse.Namespace) -> int:
                         )
                     print(f"Imported {len(entries)} worksheet(s).")
                 return 0
-            sheet: str | int = args.sheet
-            if isinstance(sheet, str) and sheet.isdigit():
-                sheet = int(sheet)
             entry = project.add_dataset(
                 Path(sources[0]),
                 dataset_id=args.id,
@@ -823,7 +820,7 @@ def _cmd_saved(args: argparse.Namespace) -> int:
                         print(f"  {name:<18} {_cell(value)}")
                 return 0
 
-            summaries = store.summaries()
+            summaries: list[dict[str, Any]] = store.summaries()
             if args.json:
                 _print_json(
                     {"analyses": summaries, "errors": store.last_errors}
@@ -1439,7 +1436,9 @@ def _cmd_experiments(args: argparse.Namespace) -> int:
     try:
         with _open(args) as project:
             store = ExperimentStore(project)
-            board = store.leaderboard(task=args.task, metric=args.metric, limit=args.limit)
+            board: list[dict[str, Any]] = store.leaderboard(
+                task=args.task, metric=args.metric, limit=args.limit
+            )
             payload = {
                 "experiments": store.summaries(),
                 "leaderboard": board,
@@ -2305,7 +2304,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError):  # non-reconfigurable streams
-            stream.reconfigure(errors="replace")  # consoles may be cp1252
+            cast(Any, stream).reconfigure(errors="replace")  # consoles may be cp1252
     parser = build_parser()
     args = parser.parse_args(argv)
     with contextlib.suppress(Exception):  # a broken plugin must not break the CLI

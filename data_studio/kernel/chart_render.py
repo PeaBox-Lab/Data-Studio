@@ -262,11 +262,11 @@ def _unique(values: Sequence[Any]) -> list[Any]:
 
 def _series(
     chart: ChartSpec, records: Sequence[Mapping[str, Any]]
-) -> list[tuple[str, list[dict[str, Any]]]]:
+) -> list[tuple[str, list[Mapping[str, Any]]]]:
     color = chart.encoding.color
     if not color:
         return [("", list(records))]
-    grouped: dict[str, list[dict[str, Any]]] = {}
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
     for row in records:
         grouped.setdefault(_label(row.get(color)), []).append(row)
     return list(grouped.items())
@@ -450,15 +450,18 @@ def _line_or_area(
 
     raw_x = [row.get(x_field) for row in series[0][1]] if x_field else []
     numeric_x = bool(raw_x) and all(_number(value) is not None for value in raw_x)
+    x_name = x_field or ""
     x_values = [
-        _number(row.get(x_field)) if numeric_x else _label(row.get(x_field))
+        _number(row.get(x_name)) if numeric_x else _label(row.get(x_name))
         for _, rows in series
         for row in rows
     ]
     if numeric_x:
-        x_lo, x_hi = _domain([value for value in x_values if value is not None])
+        x_lo, x_hi = _domain(
+            [value for value in x_values if isinstance(value, float)]
+        )
         x_positions = [
-            _map(float(value), x_lo, x_hi, left, right)  # type: ignore[arg-type]
+            _map(value if isinstance(value, float) else x_lo, x_lo, x_hi, left, right)
             for value in x_values
         ]
         x_ticks = _nice_ticks(x_lo, x_hi)
@@ -811,7 +814,7 @@ def _box(
         value = _number(row.get(value_field))
         if value is None:
             continue
-        grouped.setdefault(_label(row.get(category_field)), []).append(value)
+        grouped.setdefault(_label(row.get(category_field or "")), []).append(value)
     if not grouped:
         _empty(parts, width, height, theme)
         return
@@ -912,11 +915,11 @@ def _heatmap(
     cell_height = (bottom - top) / max(1, len(y_categories))
     for (x_name, y_name), value in cells.items():
         column = x_categories.index(x_name)
-        row = y_categories.index(y_name)
+        row_index = y_categories.index(y_name)
         ratio = 0.0 if hi == lo else (value - lo) / (hi - lo)
         color = _blend("#eff6ff", "#1d4ed8", ratio)
         x = left + column * cell_width
-        y = top + row * cell_height
+        y = top + row_index * cell_height
         parts.append(
             f'<rect x="{x:g}" y="{y:g}" width="{cell_width - 2:g}" '
             f'height="{cell_height - 2:g}" rx="2" fill="{color}">'
@@ -973,22 +976,22 @@ def _pie(
         )
         for row in records
     ]
-    slices = [
-        (name, value, raw)
+    pie_slices: list[tuple[str, float, Any]] = [
+        (name, float(value), raw)
         for name, value, raw in slices
         if value is not None and value > 0
     ]
-    if not slices:
+    if not pie_slices:
         _empty(parts, width, height, theme)
         return
-    total = sum(value for _, value, _ in slices)  # type: ignore[misc]
+    total = sum(value for _, value, _ in pie_slices)
     cx = (width - 150) / 2 + 10
     cy = height / 2 + 8
     radius = min(cy - 30, cx - 30, 120)
     inner = radius * 0.56 if donut else 0.0
     angle = -math.pi / 2
     entries: list[tuple[str, str]] = []
-    for index, (name, value, raw) in enumerate(slices):
+    for index, (name, value, raw) in enumerate(pie_slices):
         color = _palette(index)
         entries.append((name, color))
         sweep = 2 * math.pi * float(value) / total
@@ -1042,27 +1045,22 @@ def _waterfall(
     value_field = chart.encoding.y
     if not value_field:
         raise ChartRenderError("A waterfall chart needs a value field.")
-    steps = [
-        (
-            _label(row.get(category_field)),
-            _number(row.get(value_field)),
-            row.get(category_field),
-        )
+    typed_steps: list[tuple[str, float, Any]] = [
+        (_label(row.get(category_field or "")), float(value), row.get(category_field or ""))
         for row in records
+        if (value := _number(row.get(value_field))) is not None
     ]
-    steps = [
-        (name, value, raw) for name, value, raw in steps if value is not None
-    ]
+    steps = typed_steps
     if not steps:
         _empty(parts, width, height, theme)
         return
     cumulative = 0.0
     levels: list[tuple[str, float, float, float | None, Any]] = []
-    for name, value, raw in steps:  # type: ignore[misc]
+    for name, value, raw in steps:
         start = cumulative
-        cumulative += float(value)
-        levels.append((name, start, cumulative, float(value), raw))
-    values = [0.0, cumulative] + [value for _, value, _ in steps]  # type: ignore[misc]
+        cumulative += value
+        levels.append((name, start, cumulative, value, raw))
+    values = [0.0, cumulative] + [value for _, value, _ in steps]
     y_lo, y_hi = _domain(values, zero=True)
     _value_axis(
         parts, left=left, right=right, top=top, bottom=bottom, lo=y_lo, hi=y_hi, theme=theme

@@ -314,7 +314,7 @@ def build_pivot_sql(
                     f"{inner} FILTER (WHERE {q(pivot_column)} "
                     f"= {sql_literal(pivot_value)})"
                 )
-            alias = _alias(value.label)
+            alias = _alias(value.label or "")
             if pivot_value is not None:
                 alias = f"{alias} | {_alias(str(pivot_value))}"
             output.append((alias, inner, 1))
@@ -380,7 +380,7 @@ def pivot_query(
         columns.append(SemanticColumn(name, name, "dimension", "text"))
     for value in values:
         for pivot_value in pivot_values:
-            alias = _alias(value.label)
+            alias = _alias(value.label or "")
             if pivot_value is not None:
                 alias = f"{alias} | {_alias(str(pivot_value))}"
             columns.append(SemanticColumn(alias, alias, "measure"))

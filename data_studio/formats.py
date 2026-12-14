@@ -18,6 +18,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .kernel.schema import NUMERIC_TYPES, TableSchema
@@ -99,7 +100,7 @@ class FormatRule:
                     object.__setattr__(self, "value2", float(self.value2))
                 except (TypeError, ValueError) as exc:
                     raise FormatError("Highlight value2 must be a number.") from exc
-                if float(self.value) > float(self.value2):
+                if value > float(str(self.value2)):
                     raise FormatError("Highlight 'between' needs value <= value2.")
             else:
                 object.__setattr__(self, "value2", None)
@@ -165,7 +166,7 @@ def validate_rules(
     return validated
 
 
-def _path(project: Any, dataset_id: str):
+def _path(project: Any, dataset_id: str) -> Path:
     from .project.manifest import safe_project_path
 
     dataset_id = _validate_dataset_id(dataset_id)

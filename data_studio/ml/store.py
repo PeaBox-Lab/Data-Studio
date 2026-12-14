@@ -8,6 +8,7 @@ the data.
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import re
@@ -244,7 +245,7 @@ class ExperimentStore:
         records.sort(key=lambda item: (item.created_at, item.id), reverse=True)
         return records
 
-    def summaries(self) -> list[dict[str, Any]]:
+    def summaries(self) -> builtins.list[dict[str, Any]]:
         return [record.summary() for record in self.list()]
 
     def remove(self, experiment_id: str) -> None:
@@ -278,7 +279,7 @@ class ExperimentStore:
         task: str | None = None,
         metric: str | None = None,
         limit: int | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """Rank experiments for one task/metric, best first."""
 
         if task is not None and task not in TASK_TYPES:

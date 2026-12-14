@@ -282,7 +282,7 @@ def _line_chart(
         chart_type=chart_type,
         title=title,
         encoding=Encoding(x=x, y=y, color=color),
-        data=[dict(row) for row in records],
+        data=tuple(dict(row) for row in records),
     )
 
 
@@ -911,7 +911,8 @@ def _sen_slope(times: np.ndarray, values: np.ndarray) -> float | None:
 def trend_test(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisResult:
     time_column = params["time"]
     value_column = params["value"]
-    alpha = float(params.get("alpha") if params.get("alpha") is not None else 0.05)
+    alpha_raw = params.get("alpha")
+    alpha = 0.05 if alpha_raw is None else float(alpha_raw)
     if not 0.0 < alpha < 1.0:
         raise AnalysisError("Alpha must be strictly between 0 and 1.")
     series = _prepare(context.table, time_column, value_column)
@@ -1263,24 +1264,28 @@ def arima_forecast(
     time_column = params["time"]
     value_column = params["value"]
     try:
-        p = int(params.get("p") if params.get("p") is not None else 1)
-        d = int(params.get("d") if params.get("d") is not None else 0)
-        q = int(params.get("q") if params.get("q") is not None else 0)
+        p_raw = params.get("p")
+        d_raw = params.get("d")
+        q_raw = params.get("q")
+        p = 1 if p_raw is None else int(p_raw)
+        d = 0 if d_raw is None else int(d_raw)
+        q = 0 if q_raw is None else int(q_raw)
     except (TypeError, ValueError) as exc:
         raise AnalysisError("ARIMA orders p, d and q must be integers.") from exc
     if any(order < 0 for order in (p, d, q)):
         raise AnalysisError("ARIMA orders must be zero or positive.")
     if p > 10 or q > 10 or d > 2:
         raise AnalysisError("ARIMA supports p <= 10, q <= 10 and d <= 2.")
-    horizon = int(params.get("horizon") if params.get("horizon") is not None else 12)
+    horizon_raw = params.get("horizon")
+    horizon = 12 if horizon_raw is None else int(horizon_raw)
     if horizon < 1 or horizon > MAX_FORECAST_HORIZON:
         raise AnalysisError(f"The forecast horizon must be between 1 and {MAX_FORECAST_HORIZON}.")
-    backtest = int(params.get("backtest") if params.get("backtest") is not None else 0)
+    backtest_raw = params.get("backtest")
+    backtest = 0 if backtest_raw is None else int(backtest_raw)
     if backtest < 0 or backtest > MAX_FORECAST_HORIZON:
         raise AnalysisError(f"Backtest size must be between 0 and {MAX_FORECAST_HORIZON}.")
-    confidence = float(
-        params.get("confidence") if params.get("confidence") is not None else 0.95
-    )
+    confidence_raw = params.get("confidence")
+    confidence = 0.95 if confidence_raw is None else float(confidence_raw)
     if not 0.0 < confidence < 1.0:
         raise AnalysisError("Confidence must be strictly between 0 and 1.")
     trend = str(params.get("trend") or "constant")
@@ -1445,7 +1450,7 @@ def arima_forecast(
         )
         for index in range(horizon)
     )
-    fit_rows = (
+    fit_rows: tuple[tuple[str, Any], ...] = (
         ("Order", f"ARIMA({p},{d},{q})"),
         ("Trend", trend),
         ("Observations", n),

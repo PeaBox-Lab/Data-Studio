@@ -598,9 +598,9 @@ class Dashboard:
         bookmark_ids = [item.id for item in bookmarks]
         if len(set(bookmark_ids)) != len(bookmark_ids):
             raise DashboardError("Dashboard bookmark ids must be unique.")
-        slicer_ids = set(slicer_ids)
+        slicer_id_set = set(slicer_ids)
         for bookmark in bookmarks:
-            unknown = sorted(set(bookmark.selections) - slicer_ids)
+            unknown = sorted(set(bookmark.selections) - slicer_id_set)
             if unknown:
                 raise DashboardError(
                     f"Bookmark {bookmark.id!r} uses unknown slicer(s): "

@@ -134,8 +134,8 @@ class CsvOptions:
             quote=str(payload.get("quote", '"')),
             header=bool(payload.get("header", True)),
             encoding=str(payload.get("encoding", "utf-8-sig")),
-            sample_size=int(payload.get("sample_size", 20_480)),
-            skip_rows=int(payload.get("skip_rows", 0) or 0),
+            sample_size=int(str(payload.get("sample_size", 20_480))),
+            skip_rows=int(str(payload.get("skip_rows", 0) or 0)),
         )
 
 

@@ -315,9 +315,10 @@ def describe_source(path: str | Path, *, sample_bytes: int = 64 * 1024) -> dict[
     if fmt is SourceFormat.CSV:
         payload["csv"] = sniff_csv(resolved).to_dict()
     elif fmt is SourceFormat.EXCEL:
-        payload["sheets"] = excel_sheets(resolved)
+        sheets = excel_sheets(resolved)
+        payload["sheets"] = sheets
         payload["sheet_info"] = excel_sheet_info(resolved)
-        payload["sheet_count"] = len(payload["sheets"])
+        payload["sheet_count"] = len(sheets)
     return payload
 
 

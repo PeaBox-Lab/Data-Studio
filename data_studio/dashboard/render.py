@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..kernel.chart_render import DEFAULT_HEIGHT, DEFAULT_WIDTH, render_chart
-from ..kernel.spec import ChartSpec, Encoding
+from ..kernel.spec import ChartSpec, ChartType, Encoding
 from ..semantic.dsl import MeasureError
 from ..semantic.engine import (
     QueryFilter,
@@ -312,7 +312,7 @@ def _chart_spec(
         color=dimensions[1] if len(dimensions) > 1 else None,
     )
     return ChartSpec(
-        chart_type=tile.chart,
+        chart_type=ChartType(tile.chart),
         title=tile.title,
         encoding=encoding,
         data=result.rows,
@@ -422,6 +422,10 @@ class DashboardRenderer:
             dimensions, drill_filters, level, path = _drill_path(
                 self.engine.model, tile, drill
             )
+            if isinstance(tile.limit, str):
+                raise DashboardError(
+                    f"Tile {tile.id!r} has unresolved parameter reference {tile.limit!r}."
+                )
             query = SemanticQuery(
                 dimensions=dimensions,
                 measures=tile.measures,

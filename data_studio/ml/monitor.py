@@ -77,7 +77,9 @@ def _categorical_profile(series: pd.Series) -> dict[str, Any]:
         counts[label] = counts.get(label, 0) + 1
     total = len(labels) or 1
     ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    top = [[label, count / total] for label, count in ordered[:_TOP_CATEGORIES]]
+    top: list[tuple[str, float]] = [
+        (label, float(count) / total) for label, count in ordered[:_TOP_CATEGORIES]
+    ]
     covered = sum(share for _, share in top)
     return {
         "kind": "categorical",

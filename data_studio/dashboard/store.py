@@ -15,6 +15,7 @@ workspace timer or ``data-studio refresh --due`` — so there is no background d
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import tempfile
@@ -253,6 +254,8 @@ class DashboardStore:
                 f"reports/dashboard-{identifier}.html"
                 if report_path is True
                 else report_path
+                if isinstance(report_path, str)
+                else None
             ),
         )
         return self.save(dashboard, model=model, overwrite=overwrite)
@@ -293,7 +296,7 @@ class DashboardStore:
 
     def summaries(
         self, *, model: Any | None = None, now: datetime | None = None
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         moment = now or datetime.now(UTC)
         return [
             self.describe(item, model=model, now=moment) for item in self.list()
@@ -354,7 +357,7 @@ class DashboardStore:
         *,
         now: datetime | None = None,
         only_on_open: bool = False,
-    ) -> tuple[list[Dashboard], list[dict[str, str]]]:
+    ) -> tuple[builtins.list[Dashboard], builtins.list[dict[str, str]]]:
         """Refresh every dashboard whose schedule and freshness require it."""
 
         moment = now or datetime.now(UTC)
@@ -379,7 +382,7 @@ class DashboardStore:
                 failures.append({"id": dashboard.id, "error": str(exc)})
         return refreshed, failures
 
-    def refresh_all(self) -> tuple[list[Dashboard], list[dict[str, str]]]:
+    def refresh_all(self) -> tuple[builtins.list[Dashboard], builtins.list[dict[str, str]]]:
         refreshed: list[Dashboard] = []
         failures: list[dict[str, str]] = []
         for dashboard in self.list():
@@ -399,12 +402,12 @@ class DashboardStore:
 
     # -- model access ----------------------------------------------------------
 
-    def load_model(self):
+    def load_model(self) -> SemanticModel | None:
         """Return the project's semantic model, or None when there isn't one."""
 
         return self._load_model_optional()
 
-    def _load_model_optional(self):
+    def _load_model_optional(self) -> SemanticModel | None:
         try:
             from ..semantic.store import SemanticModelStore
 

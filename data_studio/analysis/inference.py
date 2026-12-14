@@ -326,7 +326,7 @@ def t_test(context: AnalysisContext, params: Mapping[str, Any]) -> AnalysisResul
         summary_rows.append(("sample", n, num(mean), num(std), num(se)))
         cohens_d, hedges_g = d, hedges
         ci_low, ci_high = mean - critical * se, mean + critical * se
-        extra = {"null_value": mu}
+        extra: dict[str, Any] = {"null_value": mu}
         normality = _diagnose_normality(values, repr(column))
         if normality is not None:
             diagnostics.append(normality)
@@ -919,7 +919,8 @@ def proportion_test(
         success_value = str(success_value)
 
     if kind == "one_sample":
-        p0 = float(params.get("p0") if params.get("p0") is not None else 0.5)
+        p0_raw = params.get("p0")
+        p0 = 0.5 if p0_raw is None else float(p0_raw)
         if not 0.0 < p0 < 1.0:
             raise AnalysisError("p0 must be strictly between 0 and 1.")
         frame = _load(table, (column,)).dropna(subset=[column])
@@ -928,7 +929,7 @@ def proportion_test(
         n = len(flags)
         if n == 0:
             raise AnalysisError("No non-missing observations are available.")
-        successes = int(sum(flags))
+        successes = sum(1 for flag in flags if flag)
         proportion = successes / n
         se_estimate = math.sqrt(proportion * (1.0 - proportion) / n)
         statistic = (proportion - p0) / se_estimate if se_estimate > 0 else 0.0
@@ -939,7 +940,7 @@ def proportion_test(
         effect = 2.0 * math.asin(math.sqrt(proportion)) - 2.0 * math.asin(
             math.sqrt(p0)
         )
-        sample_rows = (
+        sample_rows: tuple[tuple[Any, ...], ...] = (
             (column, successes, n, num(proportion), num(ci_low), num(ci_high)),
         )
         test_row = (
@@ -994,7 +995,7 @@ def proportion_test(
                 for value in frame.loc[frame[group] == raw, column]
             ]
             flags = [flag for flag in flags if flag is not None]
-            successes = int(sum(flags))
+            successes = sum(1 for flag in flags if flag)
             total = len(flags)
             if total == 0:
                 raise AnalysisError("A group has no non-missing observations.")
@@ -1354,7 +1355,7 @@ def linear_regression(
                 "non_normal_residuals",
                 "Residuals depart from normality "
                 f"(Shapiro-Wilk p={p_text(shapiro_p)}).",
-                statistic=num(float(shapiro_statistic)),
+                statistic=num(float(shapiro_statistic or 0.0)),
                 p_value=p_value(shapiro_p),
             )
         )
@@ -1753,7 +1754,8 @@ def pairwise_tests(
         raise AnalysisError(
             "Correction must be one of: " + ", ".join(CORRECTIONS) + "."
         )
-    alpha = float(params.get("alpha") if params.get("alpha") is not None else 0.05)
+    alpha_raw = params.get("alpha")
+    alpha = 0.05 if alpha_raw is None else float(alpha_raw)
     if not 0.0 < alpha < 1.0:
         raise AnalysisError("Alpha must be strictly between 0 and 1.")
 
@@ -1761,9 +1763,9 @@ def pairwise_tests(
     if len(samples) < 2:
         raise AnalysisError("Pairwise tests need at least two non-missing groups.")
     if len(samples) > 30:
-        pairs = len(samples) * (len(samples) - 1) // 2
+        pair_count = len(samples) * (len(samples) - 1) // 2
         raise AnalysisError(
-            f"Pairwise tests over {len(samples)} groups would run {pairs:,} "
+            f"Pairwise tests over {len(samples)} groups would run {pair_count:,} "
             "comparisons. Aggregate to at most 30 groups first (e.g. keep the "
             "most frequent categories), then re-run."
         )
@@ -1803,8 +1805,9 @@ def pairwise_tests(
         )
 
     method = "Student t-test (pooled variance)" if equal_var else "Welch t-test"
-    diagnostics: list[Diagnostic] = [_diagnose_equal_variance(samples)]
-    diagnostics = [item for item in diagnostics if item is not None]
+    diagnostics: list[Diagnostic] = [
+        item for item in [_diagnose_equal_variance(samples)] if item is not None
+    ]
     if len(samples) > 10:
         diagnostics.append(
             Diagnostic.info(

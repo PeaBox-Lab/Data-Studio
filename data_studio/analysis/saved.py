@@ -14,6 +14,7 @@ no background daemon to leak between processes.
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import re
@@ -376,7 +377,7 @@ class SavedAnalysisStore:
         *,
         now: datetime | None = None,
         only_on_open: bool = False,
-    ) -> tuple[list[SavedAnalysis], list[dict[str, str]]]:
+    ) -> tuple[builtins.list[SavedAnalysis], builtins.list[dict[str, str]]]:
         """Refresh every saved analysis whose schedule and freshness require it."""
 
         moment = now or datetime.now(UTC)
@@ -400,7 +401,7 @@ class SavedAnalysisStore:
                 failures.append({"id": saved.id, "error": str(exc)})
         return refreshed, failures
 
-    def refresh_all(self) -> tuple[list[SavedAnalysis], list[dict[str, str]]]:
+    def refresh_all(self) -> tuple[builtins.list[SavedAnalysis], builtins.list[dict[str, str]]]:
         refreshed: list[SavedAnalysis] = []
         failures: list[dict[str, str]] = []
         for saved in self.list():
@@ -441,7 +442,7 @@ class SavedAnalysisStore:
         )
         return payload
 
-    def summaries(self, *, now: datetime | None = None) -> list[dict[str, Any]]:
+    def summaries(self, *, now: datetime | None = None) -> builtins.list[dict[str, Any]]:
         moment = now or datetime.now(UTC)
         summaries = []
         for saved in self.list():

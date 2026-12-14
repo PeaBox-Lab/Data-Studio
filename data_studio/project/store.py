@@ -248,7 +248,7 @@ class Project:
             resolved,
             name=dataset_id or resolved.stem,
             source_format=source_format,
-            csv_options=csv_options,
+            csv_options=dict(csv_options) if isinstance(csv_options, Mapping) else csv_options,
             sheet_name=sheet_name,
             table=table,
             header_row=header_row,

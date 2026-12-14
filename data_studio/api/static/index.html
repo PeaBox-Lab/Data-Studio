@@ -1046,6 +1046,7 @@
       <div class="subtab-bar" id="libraryTabs" role="tablist" aria-label="Library" hidden>
         <button type="button" role="tab" data-library-tab="saved" aria-selected="true">Saved analyses</button>
         <button type="button" role="tab" data-library-tab="export" aria-selected="false">Export data</button>
+        <button type="button" role="tab" data-library-tab="publish" aria-selected="false">Publish &amp; scripts</button>
       </div>
       <section data-panel="saved" id="panel-saved" hidden>
         <div class="card">
@@ -1103,6 +1104,64 @@
                 <li>Parquet preserves types; CSV and Excel are for sharing.</li>
                 <li>Exports are written atomically and never overwrite a partially written file.</li>
               </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Publish & scripts ---------------------------------------------- -->
+      <section data-panel="publish" id="panel-publish" hidden>
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head"><div><span class="eyebrow">Share</span><h2>Publish project bundle</h2></div></div>
+            <div class="card-body">
+              <p class="hint">A checksummed zip/folder snapshot of this project (data and documents only — importing never runs code). Destination must be an absolute path.</p>
+              <div class="form-grid">
+                <label class="field"><span>Bundle destination (.zip)</span><input id="publishDestination" placeholder="C:\shared\demo-bundle.zip"></label>
+                <label class="check"><input type="checkbox" id="publishIncludeDatasets" checked> Include datasets</label>
+                <label class="check"><input type="checkbox" id="publishOverwrite"> Overwrite existing bundle</label>
+              </div>
+              <div class="actions"><button class="btn primary" id="publishBundleBtn">Publish bundle</button></div>
+              <p class="status" id="publishStatus"></p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><span class="eyebrow">Verify &amp; import</span><h2>Check a bundle</h2></div></div>
+            <div class="card-body">
+              <div class="form-grid">
+                <label class="field"><span>Bundle path</span><input id="verifyPath" placeholder="C:\shared\demo-bundle.zip"></label>
+              </div>
+              <div class="actions"><button class="btn" id="verifyBundleBtn">Verify bundle</button></div>
+              <pre id="verifyResult" class="mono" hidden></pre>
+              <div class="form-grid">
+                <label class="field"><span>Extract into project folder</span><input id="importDestination" placeholder="C:\shared\demo-copy"></label>
+                <label class="check"><input type="checkbox" id="importOverwrite"> Overwrite existing folder</label>
+              </div>
+              <div class="actions"><button class="btn" id="importBundleBtn">Import bundle</button></div>
+              <p class="status" id="importStatus"></p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><span class="eyebrow">Reproduce</span><h2>Export pipeline script</h2></div></div>
+            <div class="card-body">
+              <p class="hint">Freeze the current pipeline as a standalone Python (or R) script.</p>
+              <div class="form-grid">
+                <label class="field"><span>Format</span>
+                  <select id="scriptFormat"><option value="python">Python</option><option value="r">R</option></select>
+                </label>
+                <label class="field"><span>Also write to (optional path)</span><input id="scriptDestination" placeholder="exports/pipeline_export.py"></label>
+              </div>
+              <div class="actions"><button class="btn primary" id="generateScriptBtn">Generate script</button></div>
+              <p class="status" id="scriptStatus"></p>
+              <pre id="scriptOutput" class="mono" hidden></pre>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><span class="eyebrow">Extensions</span><h2>Plugins</h2></div>
+              <button class="btn sm" id="pluginsRefresh">Refresh</button></div>
+            <div class="card-body">
+              <p class="hint">Third-party steps, analyses, sources, targets and chart renderers loaded from installed packages. Broken plugins are listed, never raised.</p>
+              <div id="pluginsList"><p class="empty">Not loaded yet.</p></div>
             </div>
           </div>
         </div>
@@ -1343,7 +1402,8 @@ const VIEW_META = {
   dashboards: ["Dashboards", "Live tiles and slicers built on the semantic model."],
   saved: ["Saved", "Persisted analyses, freshness and scheduled refresh."],
   export: ["Export", "Deliver cleaned data in a shareable format."],
-  library: ["Library", "Saved analyses and data export."]
+  library: ["Library", "Saved analyses and data export."],
+  publish: ["Publish & scripts", "Share checksummed project bundles, export reproducible pipeline scripts, and inspect plugins."]
 };
 
 const CATEGORY_HELP = {
@@ -1647,7 +1707,7 @@ function confirmDialog(message) {
 
 /* -- navigation ---------------------------------------------------------- */
 const EXPLORE_VIEWS = { analyze: "analyze", pivot: "pivot", experiments: "experiments" };
-const LIBRARY_VIEWS = { saved: "saved", export: "export", library: "saved" };
+const LIBRARY_VIEWS = { saved: "saved", export: "export", library: "saved", publish: "publish" };
 
 function hashView() {
   const name = window.location.hash.slice(1);
@@ -1706,6 +1766,7 @@ function navigate(view) {
   if (panelView === "experiments") renderExperiments();
   if (panelView === "saved") renderSaved();
   if (panelView === "export") renderExportContext();
+  if (panelView === "publish") renderPublish();
 }
 
 /* -- project ------------------------------------------------------------- */
@@ -5006,6 +5067,35 @@ async function downloadExperimentCard(experimentId) {
   toast(`Model card downloaded for ${experimentId}.`);
 }
 
+async function renderPublish() {
+  const list = document.getElementById("pluginsList");
+  if (!list) return;
+  try {
+    const payload = await api("/api/v1/plugins");
+    const plugins = payload.plugins || [];
+    const errors = payload.errors || [];
+    const registered = payload.registered || {};
+    list.replaceChildren();
+    if (!plugins.length && !errors.length) {
+      list.append(el("p", { class: "empty", text: "No plugins found. Installed packages advertising data_studio.* entry points appear here." }));
+    }
+    for (const plugin of plugins) {
+      const status = plugin.loaded ? "loaded" : `failed: ${plugin.error || "unknown"}`;
+      list.append(el("div", { class: "saved-card" },
+        el("strong", { text: plugin.name }),
+        el("span", { class: "hint", text: `${plugin.kind || ""} · ${status}` })
+      ));
+    }
+    for (const error of errors) {
+      list.append(el("p", { class: "hint", text: `Plugin error: ${error}` }));
+    }
+    const counts = Object.entries(registered).map(([kind, n]) => `${n} ${kind}`).join(", ");
+    if (counts) list.append(el("p", { class: "hint", text: `Registered: ${counts}` }));
+  } catch (error) {
+    list.replaceChildren(el("p", { class: "empty", text: `Plugins unavailable: ${error.message}` }));
+  }
+}
+
 function bindEvents() {
   document.querySelectorAll(".nav-item").forEach((button) => {
     button.addEventListener("click", () => navigate(button.dataset.view));
@@ -5023,6 +5113,70 @@ function bindEvents() {
   document.getElementById("previewLimit")?.addEventListener("change", () => {
     if (state.selectedDataset) selectDataset(state.selectedDataset, true);
   });
+  document.getElementById("publishBundleBtn")?.addEventListener("click", async () => {
+    const destination = document.getElementById("publishDestination").value.trim();
+    if (!destination) { setStatus("publishStatus", "Enter an absolute bundle destination path.", true); return; }
+    const result = await task(() => api("/api/v1/publish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        destination,
+        include_datasets: document.getElementById("publishIncludeDatasets").checked,
+        overwrite: document.getElementById("publishOverwrite").checked,
+      }),
+    }), "publishStatus", "Published bundle.");
+    if (result) {
+      setStatus("publishStatus", `Published ${result.files} file(s) to ${result.destination}`);
+      const verifyInput = document.getElementById("verifyPath");
+      if (verifyInput) verifyInput.value = result.destination;
+    }
+  });
+  document.getElementById("verifyBundleBtn")?.addEventListener("click", async () => {
+    const bundle = document.getElementById("verifyPath").value.trim();
+    const out = document.getElementById("verifyResult");
+    if (!bundle) { setStatus("publishStatus", "Enter a bundle path to verify.", true); return; }
+    const result = await task(() => api("/api/v1/publish/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bundle }),
+    }), "publishStatus");
+    if (result) {
+      out.hidden = false;
+      out.textContent = JSON.stringify(result, null, 2);
+      setStatus("publishStatus", result.ok ? "Bundle verified: checksums match." : "Bundle verification reported problems (see details).");
+    }
+  });
+  document.getElementById("importBundleBtn")?.addEventListener("click", async () => {
+    const bundle = document.getElementById("verifyPath").value.trim();
+    const destination = document.getElementById("importDestination").value.trim();
+    if (!bundle || !destination) { setStatus("importStatus", "Enter both a bundle path and a destination folder.", true); return; }
+    const result = await task(() => api("/api/v1/publish/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        bundle, destination,
+        overwrite: document.getElementById("importOverwrite").checked,
+      }),
+    }), "importStatus");
+    if (result) setStatus("importStatus", `Imported bundle into ${result.destination || destination}.`);
+  });
+  document.getElementById("generateScriptBtn")?.addEventListener("click", async () => {
+    const out = document.getElementById("scriptOutput");
+    const result = await task(() => api("/api/v1/script", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        format: document.getElementById("scriptFormat").value,
+        destination: document.getElementById("scriptDestination").value.trim() || undefined,
+      }),
+    }), "scriptStatus");
+    if (result) {
+      out.hidden = false;
+      out.textContent = result.script || "";
+      setStatus("scriptStatus", result.destination ? `Script written to ${result.destination}` : "Script generated below.");
+    }
+  });
+  document.getElementById("pluginsRefresh")?.addEventListener("click", () => renderPublish());
   document.getElementById("promptOk")?.addEventListener("click", () => {
     settlePrompt(document.getElementById("promptInput").value);
   });
