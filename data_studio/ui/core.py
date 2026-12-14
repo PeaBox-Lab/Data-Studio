@@ -139,6 +139,66 @@ def load_workbook(path: str | Path) -> dict[str, pd.DataFrame]:
     return {path.stem: load_table(path)}
 
 
+def list_project_datasets(root: str | Path) -> list[dict[str, object]]:
+    """List datasets in a folder project (desktop ↔ project bridge, read side)."""
+
+    from ..project.store import Project
+
+    project = Project.open(Path(root))
+    try:
+        return [
+            {
+                "id": summary.id,
+                "rows": summary.rows,
+                "columns": summary.columns,
+                "path": summary.path,
+            }
+            for summary in project.datasets()
+        ]
+    finally:
+        project.close()
+
+
+def load_project_dataset(root: str | Path, dataset_id: str) -> pd.DataFrame:
+    """Load one dataset from a folder project into a DataFrame."""
+
+    from ..project.store import Project
+
+    project = Project.open(Path(root))
+    try:
+        return project.dataset_table(dataset_id).to_pandas()
+    finally:
+        project.close()
+
+
+def save_frame_to_project(
+    root: str | Path,
+    df: pd.DataFrame,
+    dataset_id: str,
+    *,
+    replace: bool = False,
+) -> str:
+    """Store the current desktop table as a dataset in a folder project.
+
+    Returns the final dataset id (de-duplicated unless ``replace``).
+    """
+
+    from ..project.store import Project
+
+    project = Project.open(Path(root))
+    try:
+        table = project.engine.from_pandas(df.copy())
+        entry = project.add_table(
+            table,
+            dataset_id=dataset_id,
+            replace=replace,
+            source_name="desktop app",
+        )
+        return entry.id
+    finally:
+        project.close()
+
+
 def save_table(df: pd.DataFrame, path: str | Path) -> Path:
     """Write a DataFrame to CSV/Excel/Parquet based on the file extension."""
     path = Path(path)
@@ -304,10 +364,13 @@ __all__ = [
     "drop_duplicates",
     "excel_sheets",
     "fill_missing",
+    "list_project_datasets",
     "load_appended",
+    "load_project_dataset",
     "load_table",
     "load_workbook",
     "quality_summary",
+    "save_frame_to_project",
     "save_table",
     "save_workbook",
     "to_numbers",

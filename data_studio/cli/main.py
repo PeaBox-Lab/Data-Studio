@@ -60,6 +60,7 @@ from ..semantic import (
     SemanticQuery,
     generate_calendar,
 )
+from ..steps.expr import compile_expression
 from ..version import __version__
 
 _CORE_PACKAGES = {
@@ -680,6 +681,55 @@ def _cmd_analyze_many(args: argparse.Namespace) -> int:
                         print(f"ERROR {item.get('analysis')}: {item.get('error')}")
                 print(f"\n{succeeded} succeeded, {failed} failed.")
         return 1 if failed else 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_formula_check(args: argparse.Namespace) -> int:
+    """Type-check a derive expression without running the pipeline (web parity)."""
+
+    try:
+        with _open(args) as project:
+            if args.raw:
+                target = args.dataset or project.manifest.active_dataset
+                if not target:
+                    raise ValueError("The project has no active dataset.")
+                table = project.dataset_table(target)
+            else:
+                table = project.run_pipeline(
+                    dataset_id=args.dataset, count_rows=False
+                ).table
+            compiled = compile_expression(args.expression, table.schema)
+            describe_rows = project.engine.query(
+                f"DESCRIBE SELECT ({compiled}) AS __formula__ "
+                f"FROM ({table.sql}) AS _src LIMIT 0"
+            )
+            sample_rows = project.engine.query(
+                f"SELECT ({compiled}) AS __formula__ "
+                f"FROM ({table.sql}) AS _src LIMIT 5"
+            )
+            sample: list[Any] = []
+            for row in sample_rows:
+                value = row[0] if row else None
+                sample.append(
+                    value
+                    if value is None or isinstance(value, (bool, int, float, str))
+                    else str(value)
+                )
+            result = {
+                "expression": args.expression.strip(),
+                "sql": compiled,
+                "type": str(describe_rows[0][1]) if describe_rows else "unknown",
+                "sample": sample,
+            }
+            if args.json:
+                _print_json(result)
+            else:
+                print(f"expression: {result['expression']}")
+                print(f"type:       {result['type']}")
+                print(f"sql:        {result['sql']}")
+                print(f"sample:     {result['sample']}")
+        return 0
     except _ERRORS as exc:
         return _fail(exc)
 
@@ -1809,6 +1859,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze_many.add_argument("--json", action="store_true", help="Emit JSON.")
     analyze_many.set_defaults(handler=_cmd_analyze_many)
+
+    formula_check = subparsers.add_parser(
+        "formula-check",
+        help="Type-check a derive expression against a dataset (no pipeline run).",
+    )
+    formula_check.add_argument("project", help="Project directory.")
+    formula_check.add_argument("--expression", required=True, help="Expression to check.")
+    formula_check.add_argument("--dataset", help="Override the dataset.")
+    formula_check.add_argument(
+        "--raw",
+        action="store_true",
+        help="Check against the raw dataset instead of the pipeline output.",
+    )
+    formula_check.add_argument("--json", action="store_true", help="Emit JSON.")
+    formula_check.set_defaults(handler=_cmd_formula_check)
 
     report = subparsers.add_parser(
         "report", help="Run an analysis and export a self-contained HTML report."

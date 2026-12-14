@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -711,6 +712,13 @@ class MainWindow(QMainWindow):
         recent_row.addWidget(remove_recent_btn)
         recent_row.addStretch(1)
         layout.addLayout(recent_row)
+        self.open_project_btn = QPushButton("Open dataset from a project…")
+        self.open_project_btn.setToolTip(
+            "Load a dataset from a Data Studio project folder (created by the "
+            "web workspace or CLI). Pipelines and dashboards stay in the project."
+        )
+        self.open_project_btn.clicked.connect(self._open_from_project)
+        layout.addWidget(self.open_project_btn)
         self._fill_recents()
         layout.addStretch(1)
         return page
@@ -763,6 +771,80 @@ class MainWindow(QMainWindow):
                 f"Could not find:\n{path}\n\nIt may have moved or been renamed. "
                 "Removed it from Recent files.",
             )
+
+    def _open_from_project(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choose a Data Studio project folder"
+        )
+        if not folder:
+            return
+        try:
+            datasets = core.list_project_datasets(folder)
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Could not open that project",
+                f"{exc}\n\nA project is a folder created by the web workspace "
+                "or by: data-studio init <folder>",
+            )
+            return
+        if not datasets:
+            QMessageBox.information(
+                self,
+                "No datasets",
+                "That project has no datasets yet. Import one in the web "
+                "workspace or CLI first.",
+            )
+            return
+        labels = [
+            f"{item['id']} ({item['rows']} rows, {item['columns']} columns)"
+            for item in datasets
+        ]
+        choice, ok = QInputDialog.getItem(
+            self, "Dataset in project", "Open dataset:", labels, 0, False
+        )
+        if not ok or not choice:
+            return
+        dataset_id = str(datasets[labels.index(choice)]["id"])
+        try:
+            frame = core.load_project_dataset(folder, dataset_id)
+        except Exception as exc:
+            QMessageBox.critical(self, "Could not load the dataset", str(exc))
+            return
+        self.load_frame(
+            frame,
+            name=f"{folder}/{dataset_id}",
+            remember=False,
+            workbook={dataset_id: frame},
+            sheet=dataset_id,
+        )
+        self.show_page("table")
+
+    def _save_to_project(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "Save into a Data Studio project folder"
+        )
+        if not folder:
+            return
+        default_id = self._current_sheet or "desktop_table"
+        dataset_id, ok = QInputDialog.getText(
+            self, "Dataset id", "Dataset id in the project:", text=default_id
+        )
+        if not ok or not dataset_id.strip():
+            return
+        try:
+            final_id = core.save_frame_to_project(
+                folder, self.current_frame(), dataset_id.strip()
+            )
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Could not save into the project",
+                f"{exc}\n\nA project is a folder created by the web workspace "
+                "or by: data-studio init <folder>",
+            )
+            return
+        self.statusBar().showMessage(
+            f"Saved into project as dataset '{final_id}'.", 8000
+        )
 
     def _table_page(self) -> QWidget:
         from PySide6.QtWidgets import QTableView
@@ -1961,6 +2043,13 @@ class MainWindow(QMainWindow):
         copy.clicked.connect(self.copy_summary)
         row2.addWidget(refresh)
         row2.addWidget(copy)
+        self.save_project_btn = QPushButton("Save table into project…")
+        self.save_project_btn.setToolTip(
+            "Store the current table as a dataset in a Data Studio project folder, "
+            "so the web workspace and CLI can use it in pipelines."
+        )
+        self.save_project_btn.clicked.connect(self._save_to_project)
+        row2.addWidget(self.save_project_btn)
         row2.addStretch(1)
         layout.addLayout(row2)
         self.refresh_summary()

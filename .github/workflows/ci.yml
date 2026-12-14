@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install (dev + excel + desktop extras)
+        run: python -m pip install -e ".[dev,excel,desktop]"
+      - name: Ruff
+        run: ruff check data_studio tests scripts
+      - name: Mypy
+        run: mypy data_studio
+      - name: Tests (offscreen Qt for desktop smoke tests)
+        run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
