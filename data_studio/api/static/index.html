@@ -438,6 +438,16 @@
   .calendar-box .check { display: flex; align-items: center; gap: 6px; font-weight: 400; }
   .dash-canvas { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; }
   #dashFilters { margin-bottom: 12px; }
+  dialog.dialog.builder-page { width: min(1200px, calc(100vw - 28px)); max-height: calc(100vh - 28px); }
+  dialog.dialog.builder-page .dialog-body { max-height: none; min-height: 62vh; }
+  .tile-row > .row-summary, .slicer-row > .row-summary {
+    grid-column: 1 / -1; cursor: pointer; font-size: 12px; font-weight: 600;
+    color: var(--muted); padding: 2px 0;
+  }
+  .tile-row > .row-summary:hover, .slicer-row > .row-summary:hover { color: var(--ink); }
+  .tile-row[open] > .row-summary, .slicer-row[open] > .row-summary {
+    color: var(--ink); margin-bottom: 6px;
+  }
   #dashFilters > summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); padding: 4px 0 8px; }
   #dashFilters > summary:hover { color: var(--ink); }
   .dash-tile {
@@ -1231,7 +1241,7 @@
 </dialog>
 
 <!-- Dashboard builder dialog -->
-<dialog class="dialog" id="dashboardDialog" aria-labelledby="dashboardDialogTitle" aria-modal="true">
+<dialog class="dialog builder-page" id="dashboardDialog" aria-labelledby="dashboardDialogTitle" aria-modal="true">
   <form id="dashboardForm" novalidate>
     <div class="dialog-head">
       <div><span class="eyebrow">Dashboards</span><h2 id="dashboardDialogTitle">New dashboard</h2></div>
@@ -1244,22 +1254,32 @@
         <label class="field"><span>Description</span><input id="dashboardDescription" placeholder="Optional summary shown to readers"></label>
       </div>
 
-      <div class="section-head">
-        <h3 class="section-title">Tiles</h3>
-        <button class="btn sm" type="button" id="addTile" data-tip="Add a KPI, chart or table tile">Add tile</button>
+      <div class="tabs" role="tablist" aria-label="Dashboard builder sections">
+        <button class="tab active" type="button" role="tab" aria-selected="true" data-builder-tab="tiles">Tiles</button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-builder-tab="slicers">Slicers</button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-builder-tab="parameters">Parameters</button>
       </div>
-      <div id="tileRows" class="dash-tile-list"></div>
-
-      <div class="section-head">
-        <h3 class="section-title">Slicers</h3>
-        <button class="btn sm" type="button" id="addSlicer" data-tip="Add a shared filter that applies to every tile">Add slicer</button>
+      <div data-builder-panel="tiles">
+        <div class="section-head">
+          <h3 class="section-title">Tiles</h3>
+          <button class="btn sm" type="button" id="addTile" data-tip="Add a KPI, chart or table tile">Add tile</button>
+        </div>
+        <div id="tileRows" class="dash-tile-list"></div>
       </div>
-      <div id="slicerRows" class="dash-tile-list"></div>
-      <div class="section-head">
-        <h3 class="section-title">Parameters</h3>
-        <button class="btn sm" type="button" id="addParameter" data-tip="Add a what-if parameter that a tile can reference as @name (e.g. minimum revenue, top-N)">Add parameter</button>
+      <div data-builder-panel="slicers" hidden>
+        <div class="section-head">
+          <h3 class="section-title">Slicers</h3>
+          <button class="btn sm" type="button" id="addSlicer" data-tip="Add a shared filter that applies to every tile">Add slicer</button>
+        </div>
+        <div id="slicerRows" class="dash-tile-list"></div>
       </div>
-      <div id="parameterRows" class="dash-tile-list"></div>
+      <div data-builder-panel="parameters" hidden>
+        <div class="section-head">
+          <h3 class="section-title">Parameters</h3>
+          <button class="btn sm" type="button" id="addParameter" data-tip="Add a what-if parameter that a tile can reference as @name (e.g. minimum revenue, top-N)">Add parameter</button>
+        </div>
+        <div id="parameterRows" class="dash-tile-list"></div>
+      </div>
       <p class="status" id="dashboardFormStatus"></p>
     </div>
     <div class="dialog-foot">
@@ -4511,6 +4531,17 @@ function selectedValues(select) {
   return [...select.selectedOptions].map((option) => option.value);
 }
 
+function selectBuilderTab(name) {
+  document.querySelectorAll("[data-builder-tab]").forEach((button) => {
+    const active = button.dataset.builderTab === name;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll("[data-builder-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.builderPanel !== name;
+  });
+}
+
 function openDashboardBuilder(dashboardId = null) {
   if (!state.model) {
     toast("Derive a semantic model first.", "error");
@@ -4537,6 +4568,7 @@ function openDashboardBuilder(dashboardId = null) {
   for (const parameter of parameters) parameterRows.append(buildParameterRow(parameter));
   if (!tiles.length) tileRows.append(buildTileRow(null));
   if (!slicers.length) slicerRows.append(buildSlicerRow(null));
+  selectBuilderTab("tiles");
   state.dashboardBuilderDirty = false;
   showDialog("dashboardDialog");
 }
@@ -4552,15 +4584,21 @@ async function closeDashboardBuilder() {
 
 function buildTileRow(tile) {
   const base = tile || {};
-  const row = el("div", { class: "tile-row" });
+  const row = el("details", { class: "tile-row" });
+  row.open = !base.id;
   if (base.id) row.dataset.tileId = base.id;
-  const head = el("div", { class: "row-head" }, el("strong", { text: base.title || "New tile" }));
+  const summaryLabel = el("span", { text: base.title || "New tile" });
+  row.append(el("summary", { class: "row-summary" }, summaryLabel));
+  const head = el("div", { class: "row-head" });
   const remove = el("button", { type: "button", class: "btn sm danger", text: "Remove" });
   remove.addEventListener("click", () => row.remove());
   head.append(remove);
   row.append(head);
 
   const title = el("input", { value: base.title || "", placeholder: "Tile title" });
+  title.addEventListener("input", () => {
+    summaryLabel.textContent = title.value.trim() || "New tile";
+  });
   const kind = selectControl(TILE_KINDS, base.kind || "chart");
   const chart = selectControl(CHART_TYPES, base.chart || "column");
   const width = selectControl(["1", "2", "3", "4"], String(base.width || 1), {
@@ -4699,9 +4737,14 @@ function buildTileRow(tile) {
 
 function buildSlicerRow(slicer) {
   const base = slicer || {};
-  const row = el("div", { class: "slicer-row" });
+  const row = el("details", { class: "slicer-row" });
+  row.open = !base.id;
   if (base.id) row.dataset.slicerId = base.id;
-  const head = el("div", { class: "row-head" }, el("strong", { text: base.id ? `Slicer · ${base.dimension}` : "New slicer" }));
+  const summaryLabel = el("span", {
+    text: base.id ? `Slicer · ${base.dimension}` : "New slicer"
+  });
+  row.append(el("summary", { class: "row-summary" }, summaryLabel));
+  const head = el("div", { class: "row-head" });
   const remove = el("button", { type: "button", class: "btn sm danger", text: "Remove" });
   remove.addEventListener("click", () => row.remove());
   head.append(remove);
@@ -4709,6 +4752,9 @@ function buildSlicerRow(slicer) {
 
   const first = (state.model.dimensions[0] || {}).name || "";
   const dimension = selectControl(state.model.dimensions.map((item) => item.name), base.dimension || first);
+  dimension.addEventListener("change", () => {
+    summaryLabel.textContent = `Slicer · ${dimension.value}`;
+  });
   const title = el("input", { value: base.title || "", placeholder: "Optional title" });
   const multi = el("input", { type: "checkbox" });
   multi.checked = base.multi !== false;
@@ -4732,15 +4778,21 @@ const PARAMETER_TYPE_LABELS = { number: "Number", text: "Text", choice: "Choice"
 
 function buildParameterRow(parameter) {
   const base = parameter || {};
-  const row = el("div", { class: "slicer-row parameter-row" });
+  const row = el("details", { class: "slicer-row parameter-row" });
+  row.open = !base.name;
   if (base.name) row.dataset.parameterName = base.name;
-  const head = el("div", { class: "row-head" }, el("strong", { text: base.title || base.name || "New parameter" }));
+  const summaryLabel = el("span", { text: base.title || base.name || "New parameter" });
+  row.append(el("summary", { class: "row-summary" }, summaryLabel));
+  const head = el("div", { class: "row-head" });
   const remove = el("button", { type: "button", class: "btn sm danger", text: "Remove" });
   remove.addEventListener("click", () => row.remove());
   head.append(remove);
   row.append(head);
 
   const name = el("input", { value: base.name || "", placeholder: "min_total" });
+  name.addEventListener("input", () => {
+    summaryLabel.textContent = name.value.trim() || "New parameter";
+  });
   const title = el("input", { value: base.title || "", placeholder: "Minimum total (optional)" });
   const type = selectControl(PARAMETER_TYPES, base.type || "number", PARAMETER_TYPE_LABELS);
   const numberControls = el("div", { class: "param-num-grid" });
@@ -5450,6 +5502,9 @@ function bindEvents() {
   });
   document.getElementById("addParameter").addEventListener("click", () => {
     document.getElementById("parameterRows").append(buildParameterRow(null));
+  });
+  document.querySelectorAll("[data-builder-tab]").forEach((button) => {
+    button.addEventListener("click", () => selectBuilderTab(button.dataset.builderTab));
   });
 
   document.querySelectorAll("dialog.dialog").forEach((dialog) => {
