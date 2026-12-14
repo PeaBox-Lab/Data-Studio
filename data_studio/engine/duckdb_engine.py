@@ -315,6 +315,43 @@ class DuckDBEngine:
             raise EngineError("Query returned no rows.")
         return rows[0]
 
+    def query_read_only(
+        self, sql: str, params: Sequence[Any] | None = None
+    ) -> tuple[list[str], list[tuple[Any, ...]]]:
+        """Run one statement in a transaction that is always rolled back.
+
+        Ad-hoc SQL from an API caller cannot be trusted to be a pure read:
+        DuckDB has table functions such as ``query('...')`` that execute a
+        nested statement. Running the statement inside a rolled-back
+        transaction means even a statement with side effects leaves the
+        project unchanged. The engine lock is held for the whole transaction,
+        so no other request can interleave statements on the connection.
+        """
+
+        if not isinstance(sql, str) or not sql.strip():
+            raise ValueError("Query SQL must not be empty.")
+        with self._lock:
+            try:
+                self._connection.execute("BEGIN TRANSACTION")
+            except duckdb.Error as exc:
+                raise EngineError(f"Cannot start a read-only query: {exc}") from exc
+            try:
+                cursor = (
+                    self._connection.execute(sql)
+                    if params is None
+                    else self._connection.execute(sql, params)
+                )
+                columns = [str(item[0]) for item in (cursor.description or ())]
+                rows = list(cursor.fetchall())
+            except duckdb.Error as exc:
+                raise EngineError(f"Query failed: {exc}") from exc
+            finally:
+                try:
+                    self._connection.execute("ROLLBACK")
+                except duckdb.Error:  # the statement may have aborted the transaction
+                    pass
+            return columns, rows
+
     def arrow(self, sql: str) -> pa.Table:
         """Materialise a query as Arrow without copying through Python rows."""
 
