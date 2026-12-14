@@ -437,6 +437,9 @@
   .calendar-box label { display: grid; gap: 3px; font-size: 11px; font-weight: 700; color: var(--muted); }
   .calendar-box .check { display: flex; align-items: center; gap: 6px; font-weight: 400; }
   .dash-canvas { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; }
+  #dashFilters { margin-bottom: 12px; }
+  #dashFilters > summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); padding: 4px 0 8px; }
+  #dashFilters > summary:hover { color: var(--ink); }
   .dash-tile {
     display: grid; gap: 8px; align-content: start; min-width: 0;
     border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px;
@@ -1016,6 +1019,8 @@
               </div>
               <div class="card-body">
                 <p class="status" id="dashStatus"></p>
+                <details id="dashFilters" open>
+                  <summary>Filters &amp; views</summary>
                 <div class="dash-toolbar" id="bookmarkBar" style="margin-bottom:10px">
                   <select id="bookmarkSelect" aria-label="Saved view" data-tip="Restore a saved combination of slicer values">
                     <option value="">All data</option>
@@ -1027,6 +1032,7 @@
                 <div id="slicerBar" class="slicer-bar"></div>
                 <div id="parameterBar" class="param-bar"></div>
                 <div id="crossFilterBar" class="cross-filter-bar"></div>
+                </details>
                 <div id="dashboardCanvas" class="dash-canvas">
                   <p class="dash-empty">Open a project, derive a semantic model, then create a dashboard.</p>
                 </div>
@@ -1104,6 +1110,34 @@
     </main>
   </div>
 </div>
+<!-- Generic prompt dialog (replaces window.prompt) -->
+<dialog class="dialog" id="promptDialog" aria-labelledby="promptDialogTitle" aria-modal="true">
+  <div class="dialog-head">
+    <div><h2 id="promptDialogTitle">Enter a value</h2></div>
+    <button class="icon-btn round" type="button" id="promptClose" aria-label="Cancel">✕</button>
+  </div>
+  <div class="dialog-body">
+    <label class="field"><span id="promptLabel">Value</span><input id="promptInput"></label>
+  </div>
+  <div class="dialog-foot">
+    <button class="btn" type="button" id="promptCancel">Cancel</button>
+    <button class="btn primary" type="button" id="promptOk">OK</button>
+  </div>
+</dialog>
+<!-- Generic confirm dialog (replaces window.confirm) -->
+<dialog class="dialog" id="confirmDialog" aria-labelledby="confirmDialogTitle" aria-modal="true">
+  <div class="dialog-head">
+    <div><h2 id="confirmDialogTitle">Please confirm</h2></div>
+    <button class="icon-btn round" type="button" id="confirmClose" aria-label="Cancel">✕</button>
+  </div>
+  <div class="dialog-body">
+    <p id="confirmMessage"></p>
+  </div>
+  <div class="dialog-foot">
+    <button class="btn" type="button" id="confirmCancel">Cancel</button>
+    <button class="btn primary" type="button" id="confirmOk">OK</button>
+  </div>
+</dialog>
 <!-- Save analysis dialog -->
 <dialog class="dialog" id="saveDialog" aria-labelledby="saveDialogTitle" aria-modal="true">
   <form id="saveForm" novalidate>
@@ -1350,7 +1384,7 @@ async function api(path, options = {}) {
   if (stored) request.headers["X-API-Token"] = stored;
   let response = await fetch(path, request);
   if (response.status === 401) {
-    const entered = window.prompt("This API requires a token:");
+    const entered = await promptDialog("API token");
     if (entered) {
       localStorage.setItem("dataStudioToken", entered);
       request.headers["X-API-Token"] = entered;
@@ -1404,7 +1438,7 @@ async function downloadTextReport(url, filename) {
   if (stored) headers["X-API-Token"] = stored;
   let response = await fetch(url, { headers });
   if (response.status === 401) {
-    const entered = window.prompt("This API requires a token:");
+    const entered = await promptDialog("API token");
     if (entered) {
       localStorage.setItem("dataStudioToken", entered);
       headers["X-API-Token"] = entered;
@@ -1568,6 +1602,47 @@ function closeDialog(id) {
   if (typeof dialog.close === "function") dialog.close();
   else dialog.removeAttribute("open");
   hideTip();
+}
+
+let promptDialogResolve = null;
+let confirmDialogResolve = null;
+
+function settlePrompt(value) {
+  if (!promptDialogResolve) return;
+  const resolve = promptDialogResolve;
+  promptDialogResolve = null;
+  closeDialog("promptDialog");
+  resolve(value);
+}
+
+function promptDialog(message, defaultValue = "") {
+  return new Promise((resolve) => {
+    promptDialogResolve = resolve;
+    document.getElementById("promptDialogTitle").textContent = message;
+    document.getElementById("promptLabel").textContent = message;
+    const input = document.getElementById("promptInput");
+    input.value = defaultValue ?? "";
+    showDialog("promptDialog");
+    input.focus();
+    input.select();
+  });
+}
+
+function settleConfirm(value) {
+  if (!confirmDialogResolve) return;
+  const resolve = confirmDialogResolve;
+  confirmDialogResolve = null;
+  closeDialog("confirmDialog");
+  resolve(value);
+}
+
+function confirmDialog(message) {
+  return new Promise((resolve) => {
+    confirmDialogResolve = resolve;
+    document.getElementById("confirmMessage").textContent = message;
+    showDialog("confirmDialog");
+    document.getElementById("confirmOk").focus();
+  });
 }
 
 /* -- navigation ---------------------------------------------------------- */
@@ -2725,7 +2800,7 @@ async function refreshSavedSet(due) {
 }
 
 async function removeSaved(id) {
-  if (!window.confirm(`Delete saved analysis '${id}'? The JSON document is removed; report artifacts are kept.`)) return;
+  if (!(await confirmDialog(`Delete saved analysis '${id}'? The JSON document is removed; report artifacts are kept.`))) return;
   const removed = await task(async () => {
     const result = await api(`/api/v1/saved-analyses/${encodeURIComponent(id)}`, { method: "DELETE" });
     await refreshSaved({ quiet: true });
@@ -2872,7 +2947,7 @@ async function formulaApply() {
     replace: Boolean(target)
   };
   if (!target) {
-    const suggested = window.prompt("Name the new column", "output");
+    const suggested = await promptDialog("Name the new column", "output");
     if (suggested === null) return;
     const name = suggested.trim().replace(/[^A-Za-z0-9_]/g, "_");
     if (!name) {
@@ -2945,7 +3020,7 @@ function bindFormulaBar() {
   document.getElementById("renameColumnBtn").addEventListener("click", async () => {
     const target = selectedFormulaTarget();
     if (!target) { setStatus("formulaStatus", "Pick a column first.", true); return; }
-    const name = window.prompt(`Rename '${target}' to`, target);
+    const name = await promptDialog(`Rename '${target}' to`, target);
     if (name === null) return;
     const clean = name.trim();
     if (!clean || clean === target) return;
@@ -2955,7 +3030,7 @@ function bindFormulaBar() {
   document.getElementById("castColumnBtn").addEventListener("click", async () => {
     const target = selectedFormulaTarget();
     if (!target) { setStatus("formulaStatus", "Pick a column first.", true); return; }
-    const dtype = window.prompt(`Cast '${target}' to (double, integer, string, date, boolean, datetime)`, "double");
+    const dtype = await promptDialog(`Cast '${target}' to: double, integer, string, date, boolean, datetime`, "double");
     if (dtype === null) return;
     const clean = dtype.trim().toLowerCase();
     if (!clean) return;
@@ -2965,7 +3040,7 @@ function bindFormulaBar() {
   document.getElementById("dropColumnBtn").addEventListener("click", async () => {
     const target = selectedFormulaTarget();
     if (!target) { setStatus("formulaStatus", "Pick a column first.", true); return; }
-    if (!window.confirm(`Drop column '${target}'?`)) return;
+    if (!(await confirmDialog(`Drop column '${target}'?`))) return;
     const added = await addPipelineStep("drop", { columns: [target] });
     if (added) await runPreview();
   });
@@ -3516,7 +3591,7 @@ async function deriveModel() {
 }
 
 async function removeModel() {
-  if (!window.confirm("Remove the semantic model? Dashboards remain in the project but cannot render until a model is derived again.")) return;
+  if (!(await confirmDialog("Remove the semantic model? Dashboards remain in the project but cannot render until a model is derived again."))) return;
   const removed = await task(
     () => api("/api/v1/model", { method: "DELETE" }),
     "dashStatus",
@@ -3884,7 +3959,7 @@ async function saveBookmark() {
   const dashboard = currentDashboard();
   if (!dashboard) return;
   const suggested = `View ${new Date().toLocaleDateString()}`;
-  const title = window.prompt("Name this view", suggested);
+  const title = await promptDialog("Name this view", suggested);
   if (title === null) return;
   if (!title.trim()) {
     toast("Enter a view name.", "error");
@@ -3912,7 +3987,7 @@ async function deleteBookmark() {
   if (!dashboard || !state.activeBookmark) return;
   const bookmark = (dashboard.bookmarks || []).find((item) => item.id === state.activeBookmark);
   if (!bookmark) return;
-  if (!window.confirm(`Delete saved view '${bookmark.title}'?`)) return;
+  if (!(await confirmDialog(`Delete saved view '${bookmark.title}'?`))) return;
   const saved = await task(
     () => api(`/api/v1/dashboards/${encodeURIComponent(dashboard.id)}/bookmarks/${encodeURIComponent(bookmark.id)}`, {
       method: "DELETE"
@@ -4283,7 +4358,7 @@ async function renderDashboardTiles({ quiet = false } = {}) {
 async function removeDashboard() {
   const dashboard = currentDashboard();
   if (!dashboard) return;
-  if (!window.confirm(`Delete dashboard '${dashboard.title}'? The JSON document is removed.`)) return;
+  if (!(await confirmDialog(`Delete dashboard '${dashboard.title}'? The JSON document is removed.`))) return;
   const removed = await task(async () => {
     await api(`/api/v1/dashboards/${encodeURIComponent(dashboard.id)}`, { method: "DELETE" });
     state.selectedDashboard = null;
@@ -4401,7 +4476,17 @@ function openDashboardBuilder(dashboardId = null) {
   for (const parameter of parameters) parameterRows.append(buildParameterRow(parameter));
   if (!tiles.length) tileRows.append(buildTileRow(null));
   if (!slicers.length) slicerRows.append(buildSlicerRow(null));
+  state.dashboardBuilderDirty = false;
   showDialog("dashboardDialog");
+}
+
+async function closeDashboardBuilder() {
+  if (state.dashboardBuilderDirty
+    && !(await confirmDialog("Discard unsaved dashboard changes?"))) {
+    return;
+  }
+  state.dashboardBuilderDirty = false;
+  closeDialog("dashboardDialog");
 }
 
 function buildTileRow(tile) {
@@ -4771,6 +4856,7 @@ async function submitDashboard(event) {
     "Dashboard saved."
   );
   if (!saved) return;
+  state.dashboardBuilderDirty = false;
   closeDialog("dashboardDialog");
   state.selectedDashboard = saved.id;
   state.slicerSelections = {};
@@ -4937,6 +5023,22 @@ function bindEvents() {
   document.getElementById("previewLimit")?.addEventListener("change", () => {
     if (state.selectedDataset) selectDataset(state.selectedDataset, true);
   });
+  document.getElementById("promptOk")?.addEventListener("click", () => {
+    settlePrompt(document.getElementById("promptInput").value);
+  });
+  document.getElementById("promptCancel")?.addEventListener("click", () => settlePrompt(null));
+  document.getElementById("promptClose")?.addEventListener("click", () => settlePrompt(null));
+  document.getElementById("promptInput")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      settlePrompt(event.target.value);
+    }
+  });
+  document.getElementById("promptDialog")?.addEventListener("close", () => settlePrompt(null));
+  document.getElementById("confirmOk")?.addEventListener("click", () => settleConfirm(true));
+  document.getElementById("confirmCancel")?.addEventListener("click", () => settleConfirm(false));
+  document.getElementById("confirmClose")?.addEventListener("click", () => settleConfirm(false));
+  document.getElementById("confirmDialog")?.addEventListener("close", () => settleConfirm(false));
   document.querySelectorAll("[data-goto]").forEach((button) => {
     button.addEventListener("click", () => navigate(button.dataset.goto));
   });
@@ -5024,9 +5126,9 @@ function bindEvents() {
     }, "datasetStatus", "Import complete.");
   });
 
-  document.getElementById("deleteDataset").addEventListener("click", () => {
+  document.getElementById("deleteDataset").addEventListener("click", async () => {
     if (!state.selectedDataset) return;
-    if (!window.confirm(`Remove dataset '${state.selectedDataset}' from the project?`)) return;
+    if (!(await confirmDialog(`Remove dataset '${state.selectedDataset}' from the project?`))) return;
     task(async () => {
       await api(`/api/v1/datasets/${encodeURIComponent(state.selectedDataset)}`, { method: "DELETE" });
       state.selectedDataset = null;
@@ -5178,8 +5280,14 @@ function bindEvents() {
     if (currentDashboard()) renderDashboardTiles({ quiet: true });
   });
   document.getElementById("dashboardForm").addEventListener("submit", submitDashboard);
-  document.getElementById("dashboardClose").addEventListener("click", () => closeDialog("dashboardDialog"));
-  document.getElementById("dashboardCancel").addEventListener("click", () => closeDialog("dashboardDialog"));
+  document.getElementById("dashboardClose").addEventListener("click", closeDashboardBuilder);
+  document.getElementById("dashboardCancel").addEventListener("click", closeDashboardBuilder);
+  document.getElementById("dashboardDialog")?.addEventListener("input", () => { state.dashboardBuilderDirty = true; });
+  document.getElementById("dashboardDialog")?.addEventListener("change", () => { state.dashboardBuilderDirty = true; });
+  document.getElementById("dashboardDialog")?.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeDashboardBuilder();
+  });
   document.getElementById("addTile").addEventListener("click", () => {
     document.getElementById("tileRows").append(buildTileRow(null));
   });
@@ -5192,7 +5300,9 @@ function bindEvents() {
 
   document.querySelectorAll("dialog.dialog").forEach((dialog) => {
     dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) closeDialog(dialog.id);
+      if (event.target !== dialog) return;
+      if (dialog.id === "dashboardDialog") closeDashboardBuilder();
+      else closeDialog(dialog.id);
     });
   });
 
