@@ -221,7 +221,7 @@ class DataFrameModel(QAbstractTableModel):
         return str(self._df.columns[section]) if orientation == Qt.Horizontal else str(section + 1)
 
 
-def heading(title: str, hint: str) -> tuple[QVBoxLayout, None]:
+def heading(title: str, hint: str) -> QVBoxLayout:
     layout = QVBoxLayout()
     title_label = QLabel(title)
     title_label.setObjectName("pageTitle")
@@ -230,7 +230,7 @@ def heading(title: str, hint: str) -> tuple[QVBoxLayout, None]:
     hint_label.setWordWrap(True)
     layout.addWidget(title_label)
     layout.addWidget(hint_label)
-    return layout, None
+    return layout
 
 
 class ValidationDelegate(QStyledItemDelegate):
@@ -470,8 +470,10 @@ class MainWindow(QMainWindow):
                 f"{summary['rows']:,} rows · {summary['columns']} columns · "
                 f"{summary['missing']} missing · {summary['duplicates']} duplicates"
             )
-        except Exception:
+            self.context_stats.setToolTip("")
+        except Exception as exc:  # header is cosmetic; keep the reason discoverable
             self.context_stats.setText("")
+            self.context_stats.setToolTip(f"Could not summarise the table: {exc}")
         self.header_undo_btn.setEnabled(bool(self.undo_stack))
         depth = len(self.undo_stack)
         self.header_undo_btn.setText(f"Undo ({depth})" if depth else "Undo")
@@ -657,7 +659,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 24)
         layout.setSpacing(14)
-        column, _ = heading("Welcome to Data Studio",
+        column = heading("Welcome to Data Studio",
                             "Three steps: open your data, tidy it, and save or chart it. "
                             "You are looking at sample data - click anything, nothing can break.")
         layout.addLayout(column)
@@ -851,7 +853,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 24)
-        column, _ = heading(
+        column = heading(
             "Data",
             "Your data, front and centre. Click any cell to fix it (Ctrl+Z undoes);"
             " amber cells are missing values.",
@@ -1010,7 +1012,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 24)
-        column, _ = heading(
+        column = heading(
             "Quick clean",
             "One button per common problem. Every change can be undone, so experiment freely.",
         )
@@ -1063,7 +1065,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 18, 20, 18)
-        column, _ = heading(
+        column = heading(
             "All steps",
             "Pick a step on the left, set its options, press Apply. Every step can be undone.",
         )
@@ -1282,7 +1284,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(20, 18, 20, 18)
-        column, _ = heading(
+        column = heading(
             "Analyses",
             "Pick an analysis on the left, check its options on the right, then Run. "
             "Clean your data first for best results.",
@@ -1890,6 +1892,7 @@ class MainWindow(QMainWindow):
                 child.widget().deleteLater()
 
         rendered = 0
+        chart_errors: list[str] = []
         for chart in list(charts)[:8]:  # cap to keep the page responsive
             try:
                 svg = render_chart(chart, width=560, height=300)
@@ -1912,10 +1915,17 @@ class MainWindow(QMainWindow):
                 self._charts_layout.addWidget(caption)
                 self._charts_layout.addWidget(pixmap_label)
                 rendered += 1
-            except Exception:
-                # Charts are helpful, not mandatory - skip on failure
-                continue
+            except Exception as exc:
+                # Charts are helpful, not mandatory - but say which ones failed.
+                chart_errors.append(str(exc))
 
+        if chart_errors:
+            note = QLabel(
+                f"{len(chart_errors)} chart(s) could not be drawn: {chart_errors[0]}"
+            )
+            note.setObjectName("pageHint")
+            note.setWordWrap(True)
+            self._charts_layout.addWidget(note)
         self._charts_layout.addStretch(1)
         if hasattr(self, "result_tabs"):
             self.result_tabs.setTabVisible(2, rendered > 0)
@@ -1959,7 +1969,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 24)
-        column, _ = heading(
+        column = heading(
             "Charts",
             "Pick a column for each axis and press Make the chart. "
             "Save it as an image when it looks right.",
@@ -2003,7 +2013,7 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 24)
-        column, _ = heading(
+        column = heading(
             "Share",
             "Keep a copy of the current table, or copy a plain-English summary of it.",
         )

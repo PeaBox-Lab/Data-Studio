@@ -73,8 +73,8 @@ def load_table(
             if _is_excel(path):
                 try:
                     sheets = ", ".join(excel_sheets(path))
-                except Exception:
-                    sheets = ""
+                except Exception as listing_exc:  # enrich the error, never mask it
+                    sheets = f"<could not list tabs: {listing_exc}>"
             hint = f" Available tabs: {sheets}." if sheets else ""
             raise ValueError(
                 f"Could not read tab {sheet_name!r} from {path.name!r}.{hint} ({exc})"

@@ -246,12 +246,6 @@ def _records(chart: ChartSpec) -> list[dict[str, Any]]:
     return [dict(row) for row in chart.data]
 
 
-def _column(records: Sequence[Mapping[str, Any]], name: str | None) -> list[Any]:
-    if not name:
-        return []
-    return [row.get(name) for row in records]
-
-
 def _unique(values: Sequence[Any]) -> list[Any]:
     seen: list[Any] = []
     for value in values:

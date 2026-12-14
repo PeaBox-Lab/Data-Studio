@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -65,6 +66,9 @@ def _atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
+logger = logging.getLogger(__name__)
+
+
 def dashboard_fingerprint(project: Project, model: Any) -> str:
     """Fingerprint everything a dashboard depends on."""
 
@@ -77,7 +81,8 @@ def dashboard_fingerprint(project: Project, model: Any) -> str:
             datasets[table.dataset] = None
     try:
         pipeline = project.load_pipeline().to_dict()
-    except Exception:  # a missing/unreadable pipeline must not block refresh
+    except Exception as exc:  # a missing/unreadable pipeline must not block refresh
+        logger.warning("Could not read the pipeline for the fingerprint: %s", exc)
         pipeline = None
     return hash_parameters(
         {
@@ -183,7 +188,10 @@ class DashboardStore:
         if model_obj is not None:
             try:
                 fingerprint = dashboard_fingerprint(self.project, model_obj)
-            except Exception:
+            except Exception as exc:  # a dashboard still saves without a fingerprint
+                logger.warning(
+                    "Could not fingerprint dashboard %r: %s", dashboard.id, exc
+                )
                 fingerprint = None
         stored = Dashboard(
             id=dashboard.id,
@@ -277,7 +285,10 @@ class DashboardStore:
         else:
             try:
                 current = dashboard_fingerprint(self.project, model_obj)
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "Could not fingerprint dashboard %r: %s", dashboard.id, exc
+                )
                 current = None
                 status = "missing"
             else:
@@ -412,7 +423,8 @@ class DashboardStore:
             from ..semantic.store import SemanticModelStore
 
             return SemanticModelStore(self.project).load()
-        except Exception:
+        except Exception as exc:  # an absent model is normal; a broken one is logged
+            logger.warning("Could not load the semantic model: %s", exc)
             return None
 
     # -- helpers -----------------------------------------------------------

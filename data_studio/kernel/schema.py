@@ -57,9 +57,6 @@ class Role(StrEnum):
 NUMERIC_TYPES = frozenset(
     {DataType.INTEGER, DataType.FLOAT, DataType.DECIMAL}
 )
-TEMPORAL_TYPES = frozenset(
-    {DataType.DATE, DataType.DATETIME, DataType.TIME, DataType.DURATION}
-)
 DEFAULT_ROLE_BY_TYPE: Mapping[DataType, Role] = MappingProxyType(
     {
         DataType.INTEGER: Role.MEASURE,

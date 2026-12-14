@@ -596,8 +596,8 @@ class DuckDBEngine:
             try:
                 with pd.ExcelFile(path, engine=self._excel_engine(path)) as book:
                     available = ", ".join(str(name) for name in book.sheet_names)
-            except Exception:
-                available = ""
+            except Exception as listing_exc:  # enrich the error, never mask it
+                available = f"<could not list sheets: {listing_exc}>"
             detail = f" (available sheets: {available})" if available else ""
             raise EngineError(
                 f"Could not read sheet {sheet_name!r} from {path.name!r}{detail}: {exc}"
