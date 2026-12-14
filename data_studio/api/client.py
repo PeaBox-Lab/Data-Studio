@@ -79,7 +79,13 @@ class DataStudioClient:
     ) -> Any:
         url = self.base_url + path
         if params:
-            clean = {key: value for key, value in params.items() if value is not None}
+            clean = {
+                key: (
+                    "true" if value is True else "false" if value is False else value
+                )
+                for key, value in params.items()
+                if value is not None
+            }
             if clean:
                 url = f"{url}?{parse.urlencode(clean, doseq=True)}"
         headers = {"Accept": "application/json" if expect_json else "text/html"}
@@ -826,4 +832,4 @@ class DataStudioClient:
         )
 
 
-__all__ = ["APIError", "DEFAULT_BASE_URL", "DataStudioClient"]
+__all__ = ["DEFAULT_BASE_URL", "APIError", "DataStudioClient"]

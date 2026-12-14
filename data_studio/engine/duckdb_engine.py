@@ -22,6 +22,7 @@ import re
 import threading
 import uuid
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -346,10 +347,8 @@ class DuckDBEngine:
             except duckdb.Error as exc:
                 raise EngineError(f"Query failed: {exc}") from exc
             finally:
-                try:
+                with suppress(duckdb.Error):  # the statement may have aborted the transaction
                     self._connection.execute("ROLLBACK")
-                except duckdb.Error:  # the statement may have aborted the transaction
-                    pass
             return columns, rows
 
     def arrow(self, sql: str) -> pa.Table:

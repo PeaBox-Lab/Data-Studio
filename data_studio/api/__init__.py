@@ -3,6 +3,6 @@
 from __future__ import annotations
 
 from .app import create_app
-from .client import APIError, DEFAULT_BASE_URL, DataStudioClient
+from .client import DEFAULT_BASE_URL, APIError, DataStudioClient
 
-__all__ = ["APIError", "DEFAULT_BASE_URL", "DataStudioClient", "create_app"]
+__all__ = ["DEFAULT_BASE_URL", "APIError", "DataStudioClient", "create_app"]
