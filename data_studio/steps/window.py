@@ -15,6 +15,8 @@ _FUNCTIONS = (
     "row_number",
     "rank",
     "dense_rank",
+    "percent_rank",
+    "ntile",
     "cumsum",
     "rolling_sum",
     "rolling_mean",
@@ -72,6 +74,13 @@ def _window(
         expression = f"RANK() OVER ({over})"
     elif function == "dense_rank":
         expression = f"DENSE_RANK() OVER ({over})"
+    elif function == "percent_rank":
+        expression = f"PERCENT_RANK() OVER ({over})"
+    elif function == "ntile":
+        tiles = int(params.get("n") or params["window"] or 4)
+        if tiles < 1:
+            raise StepError("NTILE count must be at least 1.")
+        expression = f"NTILE({tiles}) OVER ({over})"
     else:
         size = int(params["window"])
         if size < 1:
@@ -127,7 +136,14 @@ STEPS = (
                 "integer",
                 required=False,
                 default=3,
-                description="Rolling window size in rows.",
+                description="Rolling window size in rows (or NTILE count).",
+            ),
+            StepParam(
+                "n",
+                "integer",
+                required=False,
+                default=None,
+                description="NTILE bucket count; overrides window for ntile.",
             ),
         ),
         compile=_window,

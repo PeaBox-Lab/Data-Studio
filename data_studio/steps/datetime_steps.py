@@ -91,6 +91,25 @@ def _date_shift(
     return as_table(context, sql, table)
 
 
+def _date_difference(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    """Whole units between two dates (Excel DATEDIF / Power Query duration)."""
+
+    start = params["start"]
+    end = params["end"]
+    for role, name in (("start", start), ("end", end)):
+        if name not in table.schema:
+            raise StepError(f"Unknown {role} column {name!r}.")
+    unit = params["unit"]
+    output = _new_column(table, params["output"], f"{unit}s_between_{end}")
+    expression = f"DATE_DIFF({literal(unit)}, {q(start)}, {q(end)})"
+    sql = f"SELECT *, {expression} AS {q(output)} FROM {wrap(table)} AS _src"
+    return as_table(context, sql, table)
+
+
 _EXTRACT_PARTS = (
     "year",
     "quarter",
@@ -169,6 +188,28 @@ STEPS = (
             ),
         ),
         compile=_date_shift,
+    ),
+    StepDefinition(
+        name="date_difference",
+        title="Days between dates",
+        category="datetime",
+        description="Whole units (days, months, years…) from a start date to an end date.",
+        params=(
+            StepParam("start", "column", description="Start date column."),
+            StepParam("end", "column", description="End date column."),
+            StepParam(
+                "unit",
+                "enum",
+                required=False,
+                default="day",
+                choices=("second", "minute", "hour", "day", "week", "month", "quarter", "year"),
+                description="Unit to count.",
+            ),
+            StepParam(
+                "output", "column", required=False, default=None, description="Output column name."
+            ),
+        ),
+        compile=_date_difference,
     ),
 )
 

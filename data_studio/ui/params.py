@@ -154,6 +154,11 @@ _TEXT_STEPS = frozenset(
         "extract_text",
         "split_text",
         "concat_columns",
+        "text_before",
+        "text_after",
+        "pad_text",
+        "replace_values",
+        "split_to_rows",
     }
 )
 

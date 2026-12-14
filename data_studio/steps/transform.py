@@ -7,13 +7,14 @@ from dataclasses import replace
 from typing import Any
 
 from ..engine.duckdb_engine import DuckDBTable
-from ..kernel.schema import TableSchema
+from ..kernel.schema import NUMERIC_TYPES, TableSchema
 from .expr import compile_expression
 from .registry import StepContext, StepDefinition, StepError, StepParam
 from .sql import (
     CAST_TYPES,
     as_table,
     cast_expression,
+    literal,
     q,
     replace_column_role,
     require_columns,
@@ -133,8 +134,201 @@ def _sort(
     params: Mapping[str, Any],
 ) -> DuckDBTable:
     columns = require_columns(table, params["columns"])
-    order = sort_clause(table, columns, descending=params["descending"])
+    directions = params.get("directions")
+    if directions:
+        if isinstance(directions, str):
+            directions = [part.strip().lower() for part in directions.split(",") if part.strip()]
+        directions = [str(item).strip().lower() for item in directions]
+        if len(directions) != len(columns):
+            raise StepError(
+                "Sort directions must match the number of sort columns "
+                f"({len(directions)} given for {len(columns)} columns)."
+            )
+        invalid = [item for item in directions if item not in ("asc", "desc")]
+        if invalid:
+            raise StepError(f"Sort directions must be asc/desc, got {invalid!r}.")
+        order = " ORDER BY " + ", ".join(
+            f"{q(column)} {direction.upper()}"
+            for column, direction in zip(columns, directions, strict=True)
+        )
+    else:
+        order = sort_clause(table, columns, descending=params["descending"])
     sql = f"SELECT * FROM {wrap(table)} AS _src{order}"
+    return as_table(context, sql, table)
+
+
+def _bin(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    """Bucket a numeric column into labelled intervals (Tableau-style bins)."""
+
+    column = params["column"]
+    require_columns(table, (column,))
+    if table.schema.column(column).dtype not in NUMERIC_TYPES:
+        raise StepError(f"Bin column {column!r} must be numeric.")
+    output = params["output"] or f"{column}_bin"
+    if output in table.schema:
+        raise StepError(f"Output column {output!r} already exists.")
+    x = q(column)
+    mode = params["mode"]
+    label_mode = params["label"]
+    bins = int(params["bins"] or 10)
+    if bins < 1:
+        raise StepError("Bin count must be at least 1.")
+
+    if mode == "width":
+        row = context.engine.query_one(
+            f"SELECT MIN({x}), MAX({x}) FROM {wrap(table)} AS _range"
+        )
+        minimum, maximum = row[0], row[1]
+        if minimum is None:
+            raise StepError(f"Column {column!r} has no numeric values to bin.")
+        width_param = params["width"]
+        if width_param is not None:
+            width = float(width_param)
+            if width <= 0:
+                raise StepError("Bin width must be greater than 0.")
+        elif float(maximum) > float(minimum):
+            width = (float(maximum) - float(minimum)) / bins
+        else:
+            width = 1.0
+        start = float(params["start"]) if params["start"] is not None else float(minimum)
+        lower = (
+            f"(FLOOR(({x} - {literal(start)}) / {literal(width)}) "
+            f"* {literal(width)} + {literal(start)})"
+        )
+        upper = f"({lower} + {literal(width)})"
+        number = f"(FLOOR(({x} - {literal(start)}) / {literal(width)}) + 1)"
+    else:  # count: equal-count bins via NTILE, boundaries from tile min/max
+        lower = f"MIN({x}) OVER (PARTITION BY __ds_tile)"
+        upper = f"MAX({x}) OVER (PARTITION BY __ds_tile)"
+        number = "__ds_tile"
+
+    if label_mode == "range":
+        label_expr = f"CAST({lower} AS VARCHAR) || ' - ' || CAST({upper} AS VARCHAR)"
+    elif label_mode == "lower":
+        label_expr = lower
+    else:
+        label_expr = number
+
+    all_columns = ", ".join(q(name) for name in table.schema.names)
+    if mode == "count":
+        inner = (
+            f"SELECT {all_columns}, NTILE({bins}) OVER (ORDER BY {x}) AS __ds_tile "
+            f"FROM {wrap(table)} AS _src"
+        )
+        sql = f"SELECT {all_columns}, {label_expr} AS {q(output)} FROM ({inner}) AS _binned"
+    else:
+        sql = f"SELECT {all_columns}, {label_expr} AS {q(output)} FROM {wrap(table)} AS _src"
+    return as_table(context, sql, table)
+
+
+def _lookup_column(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    """XLOOKUP-style first-match lookup within the same table."""
+
+    key, lookup_key, lookup_value = params["key"], params["lookup_key"], params["lookup_value"]
+    for role, name in (("key", key), ("lookup_key", lookup_key), ("lookup_value", lookup_value)):
+        if name not in table.schema:
+            raise StepError(f"Unknown {role} column {name!r}.")
+    output = params["output"] or f"{lookup_value}_lookup"
+    if output in table.schema:
+        raise StepError(f"Output column {output!r} already exists.")
+    subquery = (
+        f"(SELECT {q(lookup_value)} FROM {wrap(table)} AS _lk "
+        f"WHERE _lk.{q(lookup_key)} IS NOT DISTINCT FROM _src.{q(key)} LIMIT 1)"
+    )
+    fallback = params["if_not_found"]
+    expression = f"COALESCE({subquery}, {literal(fallback)})" if fallback is not None else subquery
+    sql = f"SELECT *, {expression} AS {q(output)} FROM {wrap(table)} AS _src"
+    return as_table(context, sql, table)
+
+
+def _conditional_column(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    """Power Query's Add Conditional Column: if condition then X else Y."""
+
+    output = params["output"]
+    if output in table.schema:
+        raise StepError(f"Output column {output!r} already exists.")
+    condition = compile_expression(params["condition"], table.schema)
+    expression = (
+        f"CASE WHEN {condition} THEN {literal(params['then_value'])} "
+        f"ELSE {literal(params['else_value'])} END"
+    )
+    sql = f"SELECT *, {expression} AS {q(output)} FROM {wrap(table)} AS _src"
+    return as_table(context, sql, table)
+
+
+def _add_index(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    """Power Query's index column: 1..n row numbers, optionally per group."""
+
+    output = params["output"] or "index"
+    if output in table.schema:
+        raise StepError(f"Output column {output!r} already exists.")
+    start = int(params["start"] or 1)
+    partition_by = tuple(params["group_by"] or ())
+    if partition_by:
+        require_columns(table, partition_by)
+    partition = (
+        "PARTITION BY " + ", ".join(q(name) for name in partition_by) + " "
+        if partition_by
+        else ""
+    )
+    expression = f"(ROW_NUMBER() OVER ({partition}) + {start - 1})"
+    sql = f"SELECT *, {expression} AS {q(output)} FROM {wrap(table)} AS _src"
+    return as_table(context, sql, table)
+
+
+def _promote_header(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    """Use a data row as the header (Power Query 'Use First Row as Headers')."""
+
+    header_row = int(params["row"] or 1)
+    if header_row < 1:
+        raise StepError("Header row must be at least 1.")
+    rows = context.engine.query(
+        f"SELECT * FROM {wrap(table)} AS _src LIMIT {header_row}"
+    )
+    if len(rows) < header_row:
+        raise StepError(f"Table has fewer than {header_row} row(s) to promote.")
+    header_values = rows[-1]
+    taken: set[str] = set()
+    names: list[str] = []
+    for position, value in enumerate(header_values):
+        base = str(value).strip() if value is not None else ""
+        base = base or f"column_{position + 1}"
+        candidate = base
+        counter = 2
+        while candidate.casefold() in taken:
+            candidate = f"{base}_{counter}"
+            counter += 1
+        taken.add(candidate.casefold())
+        names.append(candidate)
+    select_list = ", ".join(
+        f"{q(original)} AS {q(new)}"
+        for original, new in zip(table.schema.names, names, strict=True)
+    )
+    sql = (
+        f"SELECT {select_list} FROM ("
+        f"SELECT *, ROW_NUMBER() OVER () AS __ds_rn FROM {wrap(table)} AS _src"
+        f") AS _numbered WHERE __ds_rn > {header_row}"
+    )
     return as_table(context, sql, table)
 
 
@@ -237,7 +431,14 @@ STEPS = (
                 "boolean",
                 required=False,
                 default=False,
-                description="Sort descending.",
+                description="Sort descending (all columns).",
+            ),
+            StepParam(
+                "directions",
+                "any",
+                required=False,
+                default=None,
+                description="Per-column directions, e.g. ['desc','asc']; overrides descending.",
             ),
         ),
         compile=_sort,
@@ -257,6 +458,133 @@ STEPS = (
             ),
         ),
         compile=_distinct,
+    ),
+    StepDefinition(
+        name="bin",
+        title="Bin numeric column",
+        category="transform",
+        description="Bucket a numeric column into equal-width or equal-count ranges.",
+        params=(
+            StepParam("column", "column", description="Numeric column to bin."),
+            StepParam(
+                "mode",
+                "enum",
+                required=False,
+                default="width",
+                choices=("width", "count"),
+                description="Equal-width ranges or equal-count bins.",
+            ),
+            StepParam(
+                "width",
+                "number",
+                required=False,
+                default=None,
+                description="Bin width for width mode; defaults to (max-min)/bins.",
+            ),
+            StepParam(
+                "bins",
+                "integer",
+                required=False,
+                default=10,
+                description="Number of bins when width is omitted.",
+            ),
+            StepParam(
+                "start",
+                "number",
+                required=False,
+                default=None,
+                description="First bin edge for width mode; defaults to the minimum.",
+            ),
+            StepParam(
+                "label",
+                "enum",
+                required=False,
+                default="range",
+                choices=("range", "lower", "number"),
+                description="Show ranges, lower edges, or bin numbers.",
+            ),
+            StepParam(
+                "output", "column", required=False, default=None, description="Output column name."
+            ),
+        ),
+        compile=_bin,
+    ),
+    StepDefinition(
+        name="lookup_column",
+        title="Lookup column (XLOOKUP)",
+        category="transform",
+        description="Fill a new column with the first match of a key within the same table.",
+        params=(
+            StepParam("key", "column", description="Column whose values you look up."),
+            StepParam("lookup_key", "column", description="Key column in the lookup pairs."),
+            StepParam("lookup_value", "column", description="Value column to bring back."),
+            StepParam(
+                "output", "column", required=False, default=None, description="Output column name."
+            ),
+            StepParam(
+                "if_not_found",
+                "any",
+                required=False,
+                default=None,
+                description="Value used when there is no match.",
+            ),
+        ),
+        compile=_lookup_column,
+    ),
+    StepDefinition(
+        name="conditional_column",
+        title="Conditional column",
+        category="transform",
+        description="Add a column with one value when a condition holds, another otherwise.",
+        params=(
+            StepParam("output", "string", description="New column name."),
+            StepParam("condition", "expression", description="Boolean expression."),
+            StepParam("then_value", "any", description="Value when the condition is true."),
+            StepParam("else_value", "any", description="Value when it is false."),
+        ),
+        compile=_conditional_column,
+    ),
+    StepDefinition(
+        name="add_index",
+        title="Add index column",
+        category="transform",
+        description="Add row numbers 1..n, optionally restarting per group.",
+        params=(
+            StepParam(
+                "output", "column", required=False, default=None, description="Output column name."
+            ),
+            StepParam(
+                "start",
+                "integer",
+                required=False,
+                default=1,
+                description="First index value.",
+            ),
+            StepParam(
+                "group_by",
+                "columns",
+                required=False,
+                default=(),
+                description="Restart numbering per group.",
+            ),
+        ),
+        compile=_add_index,
+    ),
+    StepDefinition(
+        name="promote_header",
+        title="Use row as header",
+        category="transform",
+        description="Turn the given data row into column names and drop rows above it.",
+        params=(
+            StepParam(
+                "row",
+                "integer",
+                required=False,
+                default=1,
+                description="1-based row whose values become headers.",
+            ),
+        ),
+        compile=_promote_header,
     ),
 )
 

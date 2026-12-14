@@ -48,6 +48,20 @@ FRIENDLY_NAMES = {
     "window": "Window function (lag, rank, cumulative...)",
     "sample": "Sample rows",
     "limit": "Keep first N rows",
+    "bin": "Bin numbers into ranges",
+    "lookup_column": "Look up a value (XLOOKUP)",
+    "conditional_column": "Add conditional column (if/else)",
+    "add_index": "Add index column",
+    "promote_header": "Use row as header",
+    "flag_duplicates": "Flag duplicate rows",
+    "fill_down": "Fill down",
+    "fill_up": "Fill up",
+    "text_before": "Text before delimiter",
+    "text_after": "Text after delimiter",
+    "pad_text": "Pad text to width",
+    "replace_values": "Replace values (mapping)",
+    "split_to_rows": "Split into rows",
+    "date_difference": "Difference between dates",
 }
 
 

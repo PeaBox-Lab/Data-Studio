@@ -65,11 +65,19 @@ def _fill_missing(
 
     if method == "ffill" or method == "bfill":
         order_by = require_columns(table, params["order_by"]) if params["order_by"] else ()
+        partition_by = (
+            require_columns(table, params["partition_by"]) if params.get("partition_by") else ()
+        )
+        partition = (
+            "PARTITION BY " + ", ".join(q(column) for column in partition_by) + " "
+            if partition_by
+            else ""
+        )
         if order_by:
             order = ", ".join(q(column) for column in order_by)
-            row_number = f"ROW_NUMBER() OVER (ORDER BY {order})"
+            row_number = f"ROW_NUMBER() OVER ({partition}ORDER BY {order})"
         else:
-            row_number = "ROW_NUMBER() OVER ()"
+            row_number = f"ROW_NUMBER() OVER ({partition})"
         inner = ", ".join(
             [q(column) for column in table.schema.names] + [f"{row_number} AS __ds_rn"]
         )
@@ -78,7 +86,7 @@ def _fill_missing(
             if column in columns:
                 replacements[column] = (
                     f"LAST_VALUE({q(column)} IGNORE NULLS) OVER ("
-                    f"ORDER BY __ds_rn {direction} "
+                    f"{partition}ORDER BY __ds_rn {direction} "
                     "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"
                 )
         select = _replace_select(table, replacements, exclude=())
@@ -168,6 +176,40 @@ def _flag_outliers(
     return as_table(context, sql, table)
 
 
+def _flag_duplicates(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    """Mark rows whose key combination occurs more than once (Power Query style)."""
+
+    columns = optional_columns(table, params["columns"])
+    output = params["output"] or "is_duplicate"
+    if output in table.schema:
+        raise StepError(f"Output column {output!r} already exists.")
+    partition = ", ".join(q(column) for column in columns)
+    if params["mark"] == "subsequent":
+        predicate = f"ROW_NUMBER() OVER (PARTITION BY {partition}) > 1"
+        expression = f"COALESCE(({predicate}), FALSE)"
+    else:
+        expression = f"COALESCE(COUNT(*) OVER (PARTITION BY {partition}) > 1, FALSE)"
+    sql = f"SELECT *, {expression} AS {q(output)} FROM {wrap(table)} AS _src"
+    return as_table(context, sql, table)
+
+
+def _fill_direction(method: str):
+    def compile_fill(
+        context: StepContext,
+        table: DuckDBTable,
+        params: Mapping[str, Any],
+    ) -> DuckDBTable:
+        merged = dict(params)
+        merged["method"] = method
+        return _fill_missing(context, table, merged)
+
+    return compile_fill
+
+
 STEPS = (
     StepDefinition(
         name="drop_missing",
@@ -227,6 +269,13 @@ STEPS = (
                 required=False,
                 default=(),
                 description="Row order for ffill/bfill.",
+            ),
+            StepParam(
+                "partition_by",
+                "columns",
+                required=False,
+                default=(),
+                description="Restart filling per group (ffill/bfill only).",
             ),
         ),
         compile=_fill_missing,
@@ -289,6 +338,93 @@ STEPS = (
             ),
         ),
         compile=_flag_outliers,
+    ),
+    StepDefinition(
+        name="flag_duplicates",
+        title="Flag duplicate rows",
+        category="clean",
+        description="Add a boolean column marking rows whose key combination repeats.",
+        params=(
+            StepParam(
+                "columns",
+                "columns",
+                required=False,
+                default=(),
+                description="Key columns; all columns when empty.",
+            ),
+            StepParam(
+                "mark",
+                "enum",
+                required=False,
+                default="all",
+                choices=("all", "subsequent"),
+                description="Flag every copy, or only repeats after the first.",
+            ),
+            StepParam(
+                "output", "column", required=False, default=None, description="Output column name."
+            ),
+        ),
+        compile=_flag_duplicates,
+    ),
+    StepDefinition(
+        name="fill_down",
+        title="Fill down",
+        category="clean",
+        description="Carry values down into blanks below them, restarting per group if asked.",
+        params=(
+            StepParam(
+                "columns",
+                "columns",
+                required=False,
+                default=(),
+                description="Columns to fill; all nullable columns when empty.",
+            ),
+            StepParam(
+                "partition_by",
+                "columns",
+                required=False,
+                default=(),
+                description="Restart filling per group.",
+            ),
+            StepParam(
+                "order_by",
+                "columns",
+                required=False,
+                default=(),
+                description="Row order for filling.",
+            ),
+        ),
+        compile=_fill_direction("ffill"),
+    ),
+    StepDefinition(
+        name="fill_up",
+        title="Fill up",
+        category="clean",
+        description="Carry values up into blanks above them, restarting per group if asked.",
+        params=(
+            StepParam(
+                "columns",
+                "columns",
+                required=False,
+                default=(),
+                description="Columns to fill; all nullable columns when empty.",
+            ),
+            StepParam(
+                "partition_by",
+                "columns",
+                required=False,
+                default=(),
+                description="Restart filling per group.",
+            ),
+            StepParam(
+                "order_by",
+                "columns",
+                required=False,
+                default=(),
+                description="Row order for filling.",
+            ),
+        ),
+        compile=_fill_direction("bfill"),
     ),
 )
 

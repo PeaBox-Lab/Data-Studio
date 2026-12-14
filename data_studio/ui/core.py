@@ -36,22 +36,33 @@ def excel_sheets(path: str | Path) -> list[str]:
 
 
 def load_table(
-    path: str | Path, *, sheet_name: str | int = 0
+    path: str | Path,
+    *,
+    sheet_name: str | int = 0,
+    header_row: int | None = 0,
+    skip_rows: int = 0,
 ) -> pd.DataFrame:
     """Read a CSV/Excel/JSON/Parquet file into a DataFrame.
 
     For Excel, ``sheet_name`` selects one tab (name or 0-based index);
     the default is the first tab, matching older behaviour. Use
-    :func:`load_workbook` to read every tab.
+    :func:`load_workbook` to read every tab. ``skip_rows`` discards junk
+    title rows before the header (CSV and Excel).
     """
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix in {".csv", ".txt"}:
-        return pd.read_csv(path)
+        return pd.read_csv(path, skiprows=skip_rows)
     if suffix in {".xlsx", ".xls", ".xlsm"}:
         engine = "openpyxl" if suffix in {".xlsx", ".xlsm"} else None
         try:
-            return pd.read_excel(path, sheet_name=sheet_name, engine=engine)
+            return pd.read_excel(
+                path,
+                sheet_name=sheet_name,
+                engine=engine,
+                header=header_row,
+                skiprows=skip_rows,
+            )
         except ImportError as exc:
             raise ValueError(
                 "Opening Excel needs the 'openpyxl' package. "
@@ -73,6 +84,27 @@ def load_table(
     if suffix == ".parquet":
         return pd.read_parquet(path)
     raise ValueError(f"'{path.name}' is not supported yet. Supported files: {SUPPORTED}.")
+
+
+def load_appended(
+    paths: list[str | Path], *, sheet_name: str | int = 0
+) -> pd.DataFrame:
+    """Append several files into one frame, aligned by column name.
+
+    Columns missing from some files become missing values; a
+    ``_source_file`` column records where each row came from.
+    """
+
+    if not paths:
+        raise ValueError("Choose at least one file to append.")
+    frames: list[pd.DataFrame] = []
+    for raw in paths:
+        path = Path(raw)
+        frame = load_table(path, sheet_name=sheet_name).copy()
+        if "_source_file" not in frame.columns:
+            frame["_source_file"] = path.name
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True, sort=False)
 
 
 def _is_excel(path: Path) -> bool:
@@ -272,6 +304,7 @@ __all__ = [
     "drop_duplicates",
     "excel_sheets",
     "fill_missing",
+    "load_appended",
     "load_table",
     "load_workbook",
     "quality_summary",

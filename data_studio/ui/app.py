@@ -1969,12 +1969,36 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- actions
 
     def open_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        paths, _ = QFileDialog.getOpenFileNames(
             self, "Open your data", "",
             "Data files (*.csv *.xlsx *.xls *.json *.parquet);;All files (*)",
         )
-        if path:
-            self._load_path(Path(path))
+        if not paths:
+            return
+        if len(paths) == 1:
+            self._load_path(Path(paths[0]))
+            return
+        try:
+            frame = core.load_appended([Path(p) for p in paths])
+        except Exception as exc:  # show the real reason, in plain words
+            QMessageBox.critical(self, "Could not open the files", str(exc))
+            return
+        combined = f"{Path(paths[0]).stem}_combined"
+        self.load_frame(
+            frame,
+            name=str(Path(paths[0])),
+            remember=True,
+            workbook={combined: frame},
+            sheet=combined,
+        )
+        for path in paths:
+            self._remember_recent(path)
+        self.statusBar().showMessage(
+            f"Appended {len(paths)} files into one table ({len(frame):,} rows). "
+            "The _source_file column shows where each row came from.",
+            8000,
+        )
+        self.show_page("table")
 
     def _load_path(self, path: Path) -> None:
         try:

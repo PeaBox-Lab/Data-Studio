@@ -436,10 +436,10 @@ class SemanticEngine:
             measure = None
         if measure is not None:
             compiled = self.compiled_measure(field)
-            if compiled.needs_time_axis:
+            if compiled.needs_time_axis or compiled.windowed:
                 raise SemanticError(
-                    f"Measure {field!r} uses time intelligence and cannot be "
-                    "used as a filter."
+                    f"Measure {field!r} uses time intelligence or a window "
+                    "calculation and cannot be used as a filter."
                 )
             return compiled.sql, set(compiled.tables), True
         try:

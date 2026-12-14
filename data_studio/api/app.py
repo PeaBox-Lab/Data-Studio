@@ -371,6 +371,8 @@ def create_app(
         all_sheets: bool = Query(
             False, description="Import every Excel tab as its own dataset."
         ),
+        header_row: int = Query(0, description="Excel row holding column names (0-based)."),
+        skip_rows: int = Query(0, description="Junk/title rows to skip before the header."),
     ) -> dict[str, Any]:
         data = await request.body()
         if not data:
@@ -386,6 +388,8 @@ def create_app(
             sheet_name=sheet_name,
             replace=replace,
             all_sheets=all_sheets,
+            header_row=header_row,
+            skip_rows=skip_rows,
         )
         if isinstance(result, list):
             return {"datasets": [entry.to_dict() for entry in result]}

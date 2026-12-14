@@ -24,6 +24,10 @@ from ..engine.duckdb_engine import (
     DuckDBTable,
     SourceRef,
     sql_path,
+    sql_string,
+)
+from ..engine.duckdb_engine import (
+    quote_identifier as _quote,
 )
 from ..io.readers import read_excel_sheets, read_source
 from ..io.sniff import CsvOptions, SourceFormat, detect_format
@@ -230,6 +234,8 @@ class Project:
         table: str | None = None,
         replace: bool = False,
         source_name: str | None = None,
+        header_row: int | None = 0,
+        skip_rows: int = 0,
     ) -> DatasetEntry:
         """Import a file, normalise it to project Parquet and record its schema."""
 
@@ -245,6 +251,8 @@ class Project:
             csv_options=csv_options,
             sheet_name=sheet_name,
             table=table,
+            header_row=header_row,
+            skip_rows=skip_rows,
         )
 
         return self._store_table(
@@ -263,6 +271,8 @@ class Project:
         source_format: str | SourceFormat | None = None,
         replace: bool = False,
         source_name: str | None = None,
+        header_row: int | None = 0,
+        skip_rows: int = 0,
     ) -> list[DatasetEntry]:
         """Import every worksheet of an Excel workbook as its own dataset.
 
@@ -290,7 +300,13 @@ class Project:
                 "use add_dataset() for a single file."
             )
         prefix = dataset_prefix or resolved.stem
-        sheets = read_excel_sheets(self.engine, resolved, name_prefix=prefix)
+        sheets = read_excel_sheets(
+            self.engine,
+            resolved,
+            name_prefix=prefix,
+            header_row=header_row,
+            skip_rows=skip_rows,
+        )
         entries: list[DatasetEntry] = []
         for sheet_name, table in sheets.items():
             entries.append(
@@ -302,6 +318,62 @@ class Project:
                 )
             )
         return entries
+
+    def add_appended_dataset(
+        self,
+        sources: Sequence[str | Path],
+        *,
+        dataset_id: str | None = None,
+        source_format: str | SourceFormat | None = None,
+        sheet_name: str | int = 0,
+        header_row: int | None = 0,
+        skip_rows: int = 0,
+        source_column: str | None = "_source_file",
+        replace: bool = False,
+    ) -> DatasetEntry:
+        """Append several files into one dataset, aligned by column name.
+
+        This is Power Query's Combine Files / Tableau's wildcard union: rows
+        from every file stack into one table, columns present in only some
+        files become null, and ``source_column`` (when set) records which
+        file each row came from — split it later to recover month/region
+        encoded in filenames.
+        """
+
+        resolved_sources = [Path(source).resolve() for source in sources]
+        if not resolved_sources:
+            raise ProjectError("At least one source file is required to append.")
+        for resolved in resolved_sources:
+            if not resolved.is_file():
+                raise ProjectError(f"Source file not found: {resolved}")
+        branches: list[str] = []
+        for position, resolved in enumerate(resolved_sources):
+            table = read_source(
+                self.engine,
+                resolved,
+                name=f"{resolved.stem}_{position}",
+                source_format=source_format,
+                sheet_name=sheet_name,
+                header_row=header_row,
+                skip_rows=skip_rows,
+            )
+            extra = (
+                f", {sql_string(resolved.name)} AS {_quote(source_column)}"
+                if source_column
+                else ""
+            )
+            branches.append(f"SELECT *{extra} FROM ({table.sql}) AS _branch{position}")
+        union_sql = " UNION ALL BY NAME ".join(branches)
+        combined = self.engine.table(
+            union_sql, name=dataset_id or f"{resolved_sources[0].stem}_all"
+        )
+        return self._store_table(
+            combined,
+            dataset_id=dataset_id or f"{resolved_sources[0].stem}_all",
+            replace=replace,
+            strict_replace=False,
+            source_name=", ".join(str(path) for path in resolved_sources),
+        )
 
     def _store_table(
         self,
@@ -403,6 +475,8 @@ class Project:
         sheet_name: str | int = 0,
         replace: bool = False,
         all_sheets: bool = False,
+        header_row: int | None = 0,
+        skip_rows: int = 0,
     ) -> DatasetEntry | list[DatasetEntry]:
         """Import an uploaded file without keeping the original bytes.
 
@@ -427,6 +501,8 @@ class Project:
                     source_format=source_format,
                     replace=replace,
                     source_name=filename,
+                    header_row=header_row,
+                    skip_rows=skip_rows,
                 )
             return self.add_dataset(
                 temporary,
@@ -436,6 +512,8 @@ class Project:
                 sheet_name=sheet_name,
                 replace=replace,
                 source_name=filename,
+                header_row=header_row,
+                skip_rows=skip_rows,
             )
         finally:
             temporary.unlink(missing_ok=True)

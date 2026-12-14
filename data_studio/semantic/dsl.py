@@ -21,7 +21,11 @@ appears in more than one table.
 Time-intelligence functions wrap one aggregate and are ordered by the date
 dimension (with a ``grain``) the query groups by: ``running_total(sum(amount))``
 is a cumulative sum, ``yoy(sum(amount))`` is the change against the same period
-in the prior year, and ``yoy_pct(sum(amount))`` is the percentage change.
+in the prior year, ``yoy_pct(sum(amount))`` is the percentage change,
+``prev(sum(amount))`` is the previous period, and ``ytd``/``qtd``/``mtd``
+accumulate within the calendar year/quarter/month. ``pct_of_total(sum(amount))``
+is the share of the grouped total, and ``divide(a, b[, alt])`` is safe division
+returning the fallback (or null) instead of dividing by zero.
 """
 
 from __future__ import annotations
@@ -47,7 +51,13 @@ _TIME_INTELLIGENCE = {
     "running_total": "running_total",
     "yoy": "yoy",
     "yoy_pct": "yoy_pct",
+    "ytd": "ytd",
+    "qtd": "qtd",
+    "mtd": "mtd",
+    "prev": "prev",
 }
+# Window-share wrappers that need no date axis: pct_of_total(agg).
+_WINDOW_WRAPPERS = {"pct_of_total": "pct_of_total"}
 _NUMERIC_AGGREGATES = {
     "sum",
     "avg",
@@ -101,6 +111,7 @@ class CompiledMeasure:
     tables: frozenset[str]
     numeric: bool = True
     needs_time_axis: bool = False
+    windowed: bool = False
 
 
 # -- AST -------------------------------------------------------------------
@@ -164,7 +175,14 @@ class _Binary:
     right: _Node
 
 
-_Node = _Number | _Text | _Aggregate | _TimeIntelligence | _Unary | _Binary
+@dataclass(frozen=True, slots=True)
+class _Divide:
+    left: _Node
+    right: _Node
+    fallback: _Node | None = None
+
+
+_Node = _Number | _Text | _Aggregate | _TimeIntelligence | _Unary | _Binary | _Divide
 
 
 class _TokenStream:
@@ -287,12 +305,27 @@ class _Parser:
             name = token[1].lower()
             if name in _SUPPORTED_AGGREGATES:
                 return self._aggregate()
-            if name in _TIME_INTELLIGENCE:
+            if name in _TIME_INTELLIGENCE or name in _WINDOW_WRAPPERS:
                 return self._time_intelligence()
+            if name == "divide":
+                return self._divide()
         raise MeasureError(
             f"Expected a number, aggregate or '(' at position {token[2] + 1}, "
             f"found {token[1]!r}."
         )
+
+    def _divide(self) -> _Divide:
+        self.stream.expect_ident()
+        self.stream.expect_op("(")
+        left = self._expression()
+        self.stream.expect_op(",")
+        right = self._expression()
+        fallback = None
+        if self.stream.at_op(","):
+            self.stream.pop()
+            fallback = self._expression()
+        self.stream.expect_op(")")
+        return _Divide(left, right, fallback)
 
     def _time_intelligence(self) -> _TimeIntelligence:
         func = self.stream.expect_ident().lower()
@@ -393,6 +426,7 @@ class _Compiler:
         self.time_axis = time_axis
         self.tables: set[str] = set()
         self.needs_time_axis = False
+        self.windowed = False
 
     def column(self, node: _Column) -> ResolvedColumn:
         column = self.resolve(node.name)
@@ -419,6 +453,16 @@ class _Compiler:
             if not (left_numeric and right_numeric):
                 raise MeasureError("Arithmetic requires numeric operands.")
             return f"({left_sql} {node.operator} {right_sql})", True
+        if isinstance(node, _Divide):
+            left_sql, left_numeric = self.expression(node.left)
+            right_sql, right_numeric = self.expression(node.right)
+            if not (left_numeric and right_numeric):
+                raise MeasureError("DIVIDE requires numeric operands.")
+            sql = f"(({left_sql}) / NULLIF(({right_sql}), 0))"
+            if node.fallback is not None:
+                fallback_sql, _ = self.expression(node.fallback)
+                sql = f"COALESCE({sql}, {fallback_sql})"
+            return sql, True
         raise MeasureError("Unknown expression node.")
 
     def aggregate(self, node: _Aggregate) -> tuple[str, bool]:
@@ -450,12 +494,37 @@ class _Compiler:
         inner_sql, inner_numeric = self.aggregate(node.inner)
         if not inner_numeric:
             raise MeasureError(f"{node.func} requires a numeric aggregate.")
+        self.windowed = True
+        if node.func in _WINDOW_WRAPPERS:
+            # Percent of the grand total over the grouped result (DAX DIVIDE
+            # by CALCULATE(..., ALL(...))): share of the visible rows' total.
+            return (
+                f"(({inner_sql}) * 100.0 / NULLIF(SUM({inner_sql}) OVER (), 0))",
+                True,
+            )
         self.needs_time_axis = True
         axis_sql, periods = self.time_axis or (_DUMMY_AXIS, 1)
         window = f"OVER (ORDER BY {axis_sql}"
         if node.func == "running_total":
             return (
                 f"SUM({inner_sql}) {window} ROWS BETWEEN UNBOUNDED PRECEDING "
+                "AND CURRENT ROW)",
+                True,
+            )
+        if node.func == "prev":
+            return f"LAG({inner_sql}, 1) {window})", True
+        if node.func in {"ytd", "qtd", "mtd"}:
+            axis_date = f"TRY_CAST({axis_sql} AS DATE)"
+            year = f"DATE_PART('year', {axis_date})"
+            if node.func == "ytd":
+                partition = year
+            elif node.func == "qtd":
+                partition = f"{year}, DATE_PART('quarter', {axis_date})"
+            else:
+                partition = f"{year}, DATE_PART('month', {axis_date})"
+            return (
+                f"SUM({inner_sql}) OVER (PARTITION BY {partition} "
+                f"ORDER BY {axis_sql} ROWS BETWEEN UNBOUNDED PRECEDING "
                 "AND CURRENT ROW)",
                 True,
             )
@@ -513,6 +582,7 @@ def compile_measure(
         frozenset(compiler.tables),
         numeric,
         needs_time_axis=compiler.needs_time_axis,
+        windowed=compiler.windowed,
     )
 
 
@@ -538,6 +608,11 @@ def referenced_columns(expression: str) -> tuple[str, ...]:
         elif isinstance(node, _Binary):
             visit(node.left)
             visit(node.right)
+        elif isinstance(node, _Divide):
+            visit(node.left)
+            visit(node.right)
+            if node.fallback is not None:
+                visit(node.fallback)
 
     def visit_condition(node: _Condition) -> None:
         if isinstance(node, _Comparison):

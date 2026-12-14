@@ -28,7 +28,7 @@ Experiments become Analyze tabs, Saved+Export+Publish become Library tabs.
 
 | Iter | Scope | Status |
 |---|---|---|
-| R0 | Freeze: parity inventory (17 analyses / 32 steps / 45 CLI / 67 API routes), fix doc drift (“5 vs 7 screens”), decide `.xls`/`openpyxl` dependency | Inventory in `docs/AUDIT_2026-12-12.md` + scripts below; deps decision in R5 |
+| R0 | Freeze: parity inventory (17 analyses / 32 steps then, 46 after the power pack / 45 CLI / 67 API routes), fix doc drift (“5 vs 7 screens”), decide `.xls`/`openpyxl` dependency | Inventory in `docs/AUDIT_2026-12-12.md`; Excel/Power BI/Tableau mapping in `docs/POWER_FEATURES.md`; deps decision in R5 |
 | R1 | Desktop revamp: 5-page IA, global header, Prepare = Quick clean + All steps, Insights = Analyses + Charts, master–detail + scrolling (fixes clipped pages), searchable/grouped catalogues, cell-edit undo integrity, accessibility basics (buddies, names, shortcuts), submit-only-touched params, quick-profile shows all tables/charts | **Done** (screenshots: `docs/screenshots/after-desktop-*.png`, tests: `tests/test_ui_revamp.py`) |
 | R1w | Web Phase-1 safe restyle: dark-format selector fix, nav grouping labels, aria fixes (step arrows, slicer chips, table scope/caption, chart role), toast dismiss + reduced motion, token-aware downloads (real bug: raw `fetch` bypassed the API token) | **Done** (screenshots: `docs/screenshots/web-*.png`) |
 | R2 | Web IA regroup 9→6, results-tabs everywhere, dashboard Filters drawer, full-page dashboard builder with dirty guard, replace `prompt()/confirm()`, hash routing + focus management, per-panel busy states, preview-limit disclosure | In progress: desktop results tabs done; CLI `analyze-many` + API workbook export done (R3 items pulled forward); **web regroup done** (Analyze tabs: Analyses/Pivot/Experiments; Library tabs: Saved/Export). Remaining: dashboard Filters drawer + builder dirty-guard, `prompt()` replacement, hash routing/focus, preview-limit disclosure |
@@ -42,7 +42,7 @@ Experiments become Analyze tabs, Saved+Export+Publish become Library tabs.
   tabs → quick clean (no-op safe) → quick profile → chart → save Excel with
   all tabs; Ctrl+Z undoes a cell edit.
 - No catalogue item disappears: parity test enumerates analyses/steps and the
-  desktop lists still show 17 analyses / 30 steps (join/union remain
+  desktop lists still show 17 analyses / 44 steps (join/union remain
   project-only with an explanatory handoff note).
 - `pytest` green, ruff clean; screenshots saved under `docs/screenshots/`
   (before/after per page) and reviewed.

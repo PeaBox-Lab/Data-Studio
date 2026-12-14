@@ -175,10 +175,14 @@ def read_excel_sheets(
     path: str | Path,
     *,
     name_prefix: str | None = None,
+    header_row: int | None = 0,
+    skip_rows: int = 0,
 ) -> dict[str, DuckDBTable]:
     """Read every worksheet in an Excel workbook as its own lazy table."""
 
-    return engine.from_excel_sheets(path, name_prefix=name_prefix)
+    return engine.from_excel_sheets(
+        path, name_prefix=name_prefix, header_row=header_row, skip_rows=skip_rows
+    )
 
 
 def read_source(
@@ -190,6 +194,8 @@ def read_source(
     csv_options: CsvOptions | dict[str, object] | None = None,
     sheet_name: str | int = 0,
     table: str | None = None,
+    header_row: int | None = 0,
+    skip_rows: int = 0,
 ) -> DuckDBTable:
     """Read a supported source into a lazy table.
 
@@ -210,6 +216,10 @@ def read_source(
         :func:`read_excel_sheets` to import every tab of a workbook.
     table:
         Table name for DuckDB database sources.
+    header_row:
+        Excel row (0-based) holding column names.
+    skip_rows:
+        Junk/title rows to skip before the header (CSV and Excel).
     """
 
     resolved = Path(path).resolve()
@@ -230,6 +240,15 @@ def read_source(
             if isinstance(csv_options, dict)
             else csv_options or sniff_csv(resolved)
         )
+        if skip_rows and not isinstance(csv_options, CsvOptions):
+            options = CsvOptions(
+                delimiter=options.delimiter,
+                quote=options.quote,
+                header=options.header,
+                encoding=options.encoding,
+                sample_size=options.sample_size,
+                skip_rows=skip_rows,
+            )
         return engine.from_csv(
             resolved,
             name=dataset_name,
@@ -238,13 +257,20 @@ def read_source(
             quote=options.quote,
             encoding=options.encoding,
             sample_size=options.sample_size,
+            skip_rows=options.skip_rows,
         )
     if fmt is SourceFormat.PARQUET:
         return engine.from_parquet(resolved, name=dataset_name)
     if fmt is SourceFormat.JSON:
         return engine.from_json(resolved, name=dataset_name)
     if fmt is SourceFormat.EXCEL:
-        return engine.from_excel(resolved, name=dataset_name, sheet_name=sheet_name)
+        return engine.from_excel(
+            resolved,
+            name=dataset_name,
+            sheet_name=sheet_name,
+            header_row=header_row,
+            skip_rows=skip_rows,
+        )
     if fmt is SourceFormat.DUCKDB:
         if not table:
             raise ValueError("A DuckDB source requires a table name.")

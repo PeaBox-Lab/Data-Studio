@@ -263,13 +263,42 @@ def _csv_options(args: argparse.Namespace) -> CsvOptions | None:
 
 def _cmd_add_dataset(args: argparse.Namespace) -> int:
     try:
+        sources = list(args.source)
+        if len(sources) > 1 and not args.append:
+            raise ValueError(
+                "Multiple sources need --append to combine them into one dataset."
+            )
         with _open(args) as project:
+            if args.append and len(sources) > 1:
+                sheet: str | int = args.sheet
+                if isinstance(sheet, str) and sheet.isdigit():
+                    sheet = int(sheet)
+                entry = project.add_appended_dataset(
+                    [Path(source) for source in sources],
+                    dataset_id=args.id,
+                    source_format=args.format,
+                    sheet_name=sheet,
+                    header_row=args.header_row,
+                    skip_rows=args.skip_rows,
+                    replace=args.replace,
+                )
+                if args.json:
+                    _print_json(entry.to_dict())
+                else:
+                    print(
+                        f"Appended {len(sources)} file(s) into {entry.id!r}: "
+                        f"{entry.rows or 0} rows, {len(entry.schema)} columns "
+                        f"-> {entry.path}"
+                    )
+                return 0
             if args.all_sheets:
                 entries = project.add_excel_workbook(
-                    Path(args.source),
+                    Path(sources[0]),
                     dataset_prefix=args.id,
                     source_format=args.format,
                     replace=args.replace,
+                    header_row=args.header_row,
+                    skip_rows=args.skip_rows,
                 )
                 if args.json:
                     _print_json([entry.to_dict() for entry in entries])
@@ -285,13 +314,15 @@ def _cmd_add_dataset(args: argparse.Namespace) -> int:
             if isinstance(sheet, str) and sheet.isdigit():
                 sheet = int(sheet)
             entry = project.add_dataset(
-                Path(args.source),
+                Path(sources[0]),
                 dataset_id=args.id,
                 source_format=args.format,
                 csv_options=_csv_options(args),
                 sheet_name=sheet,
                 table=args.table,
                 replace=args.replace,
+                header_row=args.header_row,
+                skip_rows=args.skip_rows,
             )
             if args.json:
                 _print_json(entry.to_dict())
@@ -1619,10 +1650,29 @@ def build_parser() -> argparse.ArgumentParser:
         "add-dataset", help="Import a CSV, Excel, JSON, Parquet or DuckDB file."
     )
     add_dataset.add_argument("project", help="Project directory.")
-    add_dataset.add_argument("source", help="File to import.")
+    add_dataset.add_argument(
+        "source", nargs="+", help="File(s) to import; several files need --append."
+    )
     add_dataset.add_argument("--id", help="Dataset id (defaults to the file name).")
     add_dataset.add_argument("--format", help="Force the source format.")
     add_dataset.add_argument("--sheet", default=0, help="Excel worksheet name or index.")
+    add_dataset.add_argument(
+        "--append",
+        action="store_true",
+        help="Combine several files into one dataset, aligned by column name.",
+    )
+    add_dataset.add_argument(
+        "--header-row",
+        type=int,
+        default=0,
+        help="Excel row (0-based) holding column names.",
+    )
+    add_dataset.add_argument(
+        "--skip-rows",
+        type=int,
+        default=0,
+        help="Junk/title rows to skip before the header (CSV and Excel).",
+    )
     add_dataset.add_argument(
         "--all-sheets",
         action="store_true",

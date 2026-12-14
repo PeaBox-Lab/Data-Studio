@@ -391,10 +391,13 @@ class DuckDBEngine:
         quote: str = '"',
         encoding: str = "utf-8",
         sample_size: int = 20_480,
+        skip_rows: int = 0,
     ) -> DuckDBTable:
         resolved = Path(path).resolve()
         if not resolved.is_file():
             raise FileNotFoundError(f"CSV file not found: {resolved}")
+        if skip_rows < 0:
+            raise ValueError("skip_rows must be >= 0.")
 
         if encoding.lower().replace("_", "-") not in {"utf-8", "utf-8-sig"}:
             frame = pd.read_csv(
@@ -403,6 +406,7 @@ class DuckDBEngine:
                 quotechar=quote,
                 encoding=encoding,
                 header=0 if header else None,
+                skiprows=skip_rows,
             )
             return self.from_pandas(frame, name=name or resolved.stem, path=resolved)
 
@@ -412,6 +416,8 @@ class DuckDBEngine:
             f"quote={_sql_string(quote)}",
             f"sample_size={int(sample_size)}",
         ]
+        if skip_rows:
+            options.append(f"skip={int(skip_rows)}")
         source = SourceRef(
             name=name or resolved.stem,
             kind="csv",
@@ -444,12 +450,16 @@ class DuckDBEngine:
         *,
         name: str | None = None,
         sheet_name: str | int | None = 0,
+        header_row: int | None = 0,
+        skip_rows: int = 0,
     ) -> DuckDBTable:
         """Read one worksheet as a lazy table.
 
         ``sheet_name`` must name a single sheet (name or 0-based index). Passing
         ``None`` or a list is rejected with guidance instead of failing deep in
         pandas; use :meth:`from_excel_sheets` to read every tab.
+        ``header_row`` is the 0-based row used as column names (None keeps
+        integer columns); ``skip_rows`` discards junk rows above it.
         """
 
         resolved = Path(path).resolve()
@@ -462,7 +472,9 @@ class DuckDBEngine:
                 "from_excel reads one sheet at a time: pass a sheet name or index, "
                 "or use from_excel_sheets() to read every tab."
             )
-        frame = self._read_excel_frame(resolved, sheet_name)
+        frame = self._read_excel_frame(
+            resolved, sheet_name, header_row=header_row, skip_rows=skip_rows
+        )
         return self.from_pandas(frame, name=name or resolved.stem, path=resolved)
 
     def from_excel_sheets(
@@ -470,6 +482,8 @@ class DuckDBEngine:
         path: str | Path,
         *,
         name_prefix: str | None = None,
+        header_row: int | None = 0,
+        skip_rows: int = 0,
     ) -> dict[str, DuckDBTable]:
         """Read every worksheet in a workbook, keyed by sheet name.
 
@@ -481,7 +495,9 @@ class DuckDBEngine:
         if not resolved.is_file():
             raise FileNotFoundError(f"Excel file not found: {resolved}")
         prefix = name_prefix or resolved.stem
-        frames = self._read_excel_frames(resolved, sheet_name=None)
+        frames = self._read_excel_frames(
+            resolved, sheet_name=None, header_row=header_row, skip_rows=skip_rows
+        )
         tables: dict[str, DuckDBTable] = {}
         for sheet, frame in frames.items():
             if frame is None or len(frame.columns) == 0:
@@ -500,19 +516,35 @@ class DuckDBEngine:
         return "openpyxl" if path.suffix.casefold() in {".xlsx", ".xlsm"} else None
 
     def _read_excel_frame(
-        self, path: Path, sheet_name: str | int | None
+        self,
+        path: Path,
+        sheet_name: str | int | None,
+        *,
+        header_row: int | None = 0,
+        skip_rows: int = 0,
     ) -> pd.DataFrame:
-        frames = self._read_excel_frames(path, sheet_name=sheet_name)
+        frames = self._read_excel_frames(
+            path, sheet_name=sheet_name, header_row=header_row, skip_rows=skip_rows
+        )
         if isinstance(frames, dict):  # pragma: no cover - guarded by callers
             raise EngineError("Expected a single worksheet but read several.")
         return frames
 
     def _read_excel_frames(
-        self, path: Path, sheet_name: str | int | None
+        self,
+        path: Path,
+        sheet_name: str | int | None,
+        *,
+        header_row: int | None = 0,
+        skip_rows: int = 0,
     ) -> pd.DataFrame | dict[str, pd.DataFrame]:
         try:
             frame = pd.read_excel(
-                path, sheet_name=sheet_name, engine=self._excel_engine(path)
+                path,
+                sheet_name=sheet_name,
+                engine=self._excel_engine(path),
+                header=header_row,
+                skiprows=skip_rows,
             )
         except ImportError as exc:
             hint = (

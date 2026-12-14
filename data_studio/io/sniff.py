@@ -99,6 +99,7 @@ class CsvOptions:
     header: bool = True
     encoding: str = "utf-8-sig"
     sample_size: int = 20_480
+    skip_rows: int = 0
 
     def __post_init__(self) -> None:
         if not self.delimiter or len(self.delimiter) > 1:
@@ -109,6 +110,8 @@ class CsvOptions:
             raise TypeError("CSV header must be a boolean.")
         if self.sample_size < 0:
             raise ValueError("CSV sample_size must be >= 0.")
+        if self.skip_rows < 0:
+            raise ValueError("CSV skip_rows must be >= 0.")
         if not self.encoding.strip():
             raise ValueError("CSV encoding must not be empty.")
 
@@ -119,6 +122,7 @@ class CsvOptions:
             "header": self.header,
             "encoding": self.encoding,
             "sample_size": self.sample_size,
+            "skip_rows": self.skip_rows,
         }
 
     @classmethod
@@ -131,6 +135,7 @@ class CsvOptions:
             header=bool(payload.get("header", True)),
             encoding=str(payload.get("encoding", "utf-8-sig")),
             sample_size=int(payload.get("sample_size", 20_480)),
+            skip_rows=int(payload.get("skip_rows", 0) or 0),
         )
 
 
