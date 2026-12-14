@@ -14,6 +14,14 @@ and a built-in help guide. The full revamp plan is in
 .\run_data_studio.bat        # or: python -m data_studio.ui   (after pip install -r requirements.txt)
 ```
 
+Build a standalone desktop executable (no Python needed on the target machine):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe -m PyInstaller scripts\desktop.spec --noconfirm
+.\dist\DataStudio\DataStudio.exe
+```
+
 See [`USER_GUIDE.md`](USER_GUIDE.md) for the two-minute tour.
 
 **Underneath** is the full analytics engine: kernel contracts, project format, CLI and API - phases 0-4
