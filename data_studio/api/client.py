@@ -54,6 +54,8 @@ class DataStudioClient:
         self.base_url = base_url.strip().rstrip("/")
         self.token = token or None
         self.timeout = float(timeout)
+        if self.timeout <= 0:
+            raise ValueError("timeout must be a positive number of seconds.")
 
     @classmethod
     def from_env(cls) -> DataStudioClient:
@@ -93,7 +95,7 @@ class DataStudioClient:
             headers["Authorization"] = f"Bearer {self.token}"
         body: bytes | None = None
         if json_body is not None:
-            body = json.dumps(json_body, default=str).encode("utf-8")
+            body = json.dumps(json_body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         elif data is not None:
             body = bytes(data)
@@ -109,10 +111,20 @@ class DataStudioClient:
             if raw:
                 try:
                     payload = json.loads(raw)
-                    if isinstance(payload, dict) and payload.get("detail"):
-                        detail = str(payload["detail"])
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, UnicodeDecodeError):
                     detail = raw.decode("utf-8", "replace")
+                else:
+                    if isinstance(payload, dict) and payload.get("detail"):
+                        value = payload["detail"]
+                        if isinstance(value, list):
+                            detail = "; ".join(
+                                str(item.get("msg", item))
+                                if isinstance(item, dict)
+                                else str(item)
+                                for item in value
+                            )
+                        else:
+                            detail = str(value)
             raise APIError(exc.code, detail, payload) from exc
         except error.URLError as exc:
             raise APIError(0, f"Cannot reach {url}: {exc.reason}") from exc
@@ -122,7 +134,7 @@ class DataStudioClient:
             return raw.decode("utf-8", "replace")
         try:
             return json.loads(raw)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return raw.decode("utf-8", "replace")
 
     # -- system ------------------------------------------------------------

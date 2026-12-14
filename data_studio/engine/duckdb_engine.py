@@ -319,19 +319,27 @@ class DuckDBEngine:
     def query_read_only(
         self, sql: str, params: Sequence[Any] | None = None
     ) -> tuple[list[str], list[tuple[Any, ...]]]:
-        """Run one statement in a transaction that is always rolled back.
+        """Run exactly one SELECT statement in a transaction that is rolled back.
 
-        Ad-hoc SQL from an API caller cannot be trusted to be a pure read:
-        DuckDB has table functions such as ``query('...')`` that execute a
-        nested statement. Running the statement inside a rolled-back
-        transaction means even a statement with side effects leaves the
-        project unchanged. The engine lock is held for the whole transaction,
-        so no other request can interleave statements on the connection.
+        DuckDB itself parses the input first: multi-statement strings, DDL,
+        DML, ``SET`` and transaction control are rejected before execution, so
+        no statement can end the transaction early or escape the rollback. The
+        rollback is kept as defence in depth, and the engine lock is held for
+        the whole transaction so no other request can interleave statements on
+        the connection.
         """
 
         if not isinstance(sql, str) or not sql.strip():
             raise ValueError("Query SQL must not be empty.")
         with self._lock:
+            try:
+                statements = self._connection.extract_statements(sql)
+            except duckdb.Error as exc:
+                raise EngineError(f"Cannot parse query: {exc}") from exc
+            if len(statements) != 1:
+                raise ValueError("Exactly one SQL statement is allowed.")
+            if statements[0].type != duckdb.StatementType.SELECT:
+                raise ValueError("Only SELECT statements are allowed.")
             try:
                 self._connection.execute("BEGIN TRANSACTION")
             except duckdb.Error as exc:

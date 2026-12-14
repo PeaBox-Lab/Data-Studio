@@ -13,6 +13,7 @@ workspace asks the user to create or open one.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -92,15 +93,18 @@ _FALLBACK_HTML = """<!doctype html>
 """
 
 # Statement keywords that are never accepted by the ad-hoc SQL endpoint. The
-# endpoint also runs every statement in a rolled-back transaction, so this list
+# engine also parses every statement and allows exactly one SELECT, so this list
 # is a friendly guardrail rather than the only line of defence. Quote an
 # identifier (for example "set") if it happens to collide with a keyword.
 _FORBIDDEN_SQL_TOKENS = frozenset(
     {
+        "abort",
         "alter",
         "attach",
+        "begin",
         "call",
         "checkpoint",
+        "commit",
         "copy",
         "create",
         "delete",
@@ -113,17 +117,50 @@ _FORBIDDEN_SQL_TOKENS = frozenset(
         "install",
         "load",
         "pragma",
+        "release",
         "reset",
+        "rollback",
+        "savepoint",
         "set",
+        "transaction",
         "truncate",
         "update",
         "vacuum",
     }
 )
 
+# Table functions that reach outside the prepared table: file reads, globs,
+# remote scans and nested query execution. ``read_*`` and ``*_scan`` names are
+# rejected wholesale; quote an identifier if a column collides.
+_FILE_FUNCTIONS = frozenset(
+    {
+        "glob",
+        "parquet_metadata",
+        "parquet_schema",
+        "query",
+        "query_table",
+        "sniff_csv",
+    }
+)
+_URL_SCHEMES = (
+    "http://",
+    "https://",
+    "file://",
+    "ftp://",
+    "s3://",
+    "gcs://",
+    "gs://",
+    "azure://",
+)
 
-def _strip_sql_noise(sql: str) -> str:
-    """Blank out comments and quoted text so keywords can be inspected."""
+
+def _strip_sql_noise(sql: str, *, keep_identifiers: bool = False) -> str:
+    """Blank out comments and quoted text so keywords can be inspected.
+
+    With ``keep_identifiers`` the text inside double-quoted identifiers is kept
+    (without the quotes) so a quoted function name such as ``"read_text"(...)``
+    is still visible, while string literals are always blanked.
+    """
 
     out: list[str] = []
     index = 0
@@ -132,16 +169,20 @@ def _strip_sql_noise(sql: str) -> str:
         char = sql[index]
         if char in "'\"":
             quote = char
+            keep = quote == '"' and keep_identifiers
+            content: list[str] = []
             index += 1
             while index < length:
                 if sql[index] == quote:
                     if index + 1 < length and sql[index + 1] == quote:
+                        content.append(quote)
                         index += 2  # escaped quote
                         continue
                     index += 1
                     break
+                content.append(sql[index])
                 index += 1
-            out.append(" ")
+            out.append("".join(content) if keep else " ")
         elif char == "-" and index + 1 < length and sql[index + 1] == "-":
             while index < length and sql[index] != "\n":
                 index += 1
@@ -165,7 +206,8 @@ def validate_read_sql(sql: Any) -> str:
 
     Only a single ``SELECT``/``WITH`` statement is accepted. The check inspects
     the statement with comments and quoted literals removed, so a string such as
-    ``'drop'`` never trips the keyword guard.
+    ``'drop'`` never trips the keyword guard. The engine re-parses the statement
+    and enforces the same rule, so this layer only produces clearer messages.
     """
 
     if not isinstance(sql, str) or not sql.strip():
@@ -175,6 +217,15 @@ def validate_read_sql(sql: Any) -> str:
         statement = statement[:-1].rstrip()
     if not statement:
         raise ValueError("A non-empty 'sql' string is required.")
+    # DuckDB ends a line comment at CR or LF. Normalise line endings so this
+    # inspection and DuckDB's parser agree on where a comment ends.
+    statement = statement.replace("\r\n", "\n").replace("\r", "\n")
+    if any(ord(char) < 32 and char not in "\n\t" for char in statement):
+        raise ValueError("Control characters are not allowed in SQL.")
+    lowered = statement.casefold()
+    for scheme in _URL_SCHEMES:
+        if scheme in lowered:
+            raise ValueError(f"URLs are not allowed in an API query ({scheme}).")
     structure = _strip_sql_noise(statement)
     if ";" in structure:
         raise ValueError("Only a single SQL statement is allowed.")
@@ -185,16 +236,26 @@ def validate_read_sql(sql: Any) -> str:
             raise ValueError(
                 f"SQL keyword {token.upper()!r} is not allowed in an API query."
             )
+    functions = _strip_sql_noise(statement, keep_identifiers=True)
+    for match in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", functions):
+        name = match.group(1)
+        key = name.casefold()
+        if key.startswith("read_") or key.endswith("_scan") or key in _FILE_FUNCTIONS:
+            raise ValueError(
+                f"Table function {name!r} is not allowed in an API query."
+            )
     return statement
 
 
 def _json_cell(value: Any) -> Any:
     """Coerce a DuckDB value to a JSON-safe scalar."""
 
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if value is None or isinstance(value, (bool, int, str)):
         return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
     if isinstance(value, Decimal):
-        return float(value)
+        return float(value) if value.is_finite() else None
     if isinstance(value, (date, datetime, time)):
         return value.isoformat()
     if isinstance(value, bytes):
@@ -931,18 +992,19 @@ def create_app(
 
             {"sql": "SELECT region, sum(amount) AS total FROM _src GROUP BY 1"}
 
-        Only a single ``SELECT``/``WITH`` statement is accepted, and the
-        statement runs inside a transaction that is always rolled back, so it
-        cannot change the project.
+        Exactly one parsed ``SELECT`` statement is accepted. File-reading and
+        remote table functions are rejected, and the engine runs the statement
+        in a transaction that is always rolled back. The API is meant for local
+        or trusted networks; set an API token when exposing it.
         """
 
-        if not isinstance(payload, dict):
-            raise ValueError("A SQL query object is required.")
         statement = validate_read_sql(payload.get("sql"))
         dataset = payload.get("dataset")
         if dataset is not None and not isinstance(dataset, str):
             raise ValueError("'dataset' must be a string or null.")
-        use_pipeline = bool(payload.get("use_pipeline", True))
+        use_pipeline = payload.get("use_pipeline", True)
+        if not isinstance(use_pipeline, bool):
+            raise ValueError("'use_pipeline' must be true or false.")
         limit = payload.get("limit", 1000)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
             raise ValueError("'limit' must be an integer between 1 and 10000.")

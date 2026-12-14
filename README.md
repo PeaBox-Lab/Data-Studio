@@ -27,6 +27,7 @@ frozen in [`legacy/`](legacy/README.md) and kept runnable as a reference. See
 | Document | Contents |
 |---|---|
 | [`REVIEW_AND_ROADMAP.md`](REVIEW_AND_ROADMAP.md) | Measured review of v0.38, gap analysis, target architecture and phased plan. |
+| [`docs/API.md`](docs/API.md) | The HTTP API reference: auth, every endpoint, payloads and the Python client. |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Architecture decision records: why the web app, kernel, engines and project format. |
 | [`docs/PROJECT_FORMAT.md`](docs/PROJECT_FORMAT.md) | The versioned folder project format, paths, checksums and integrity rules. |
 | [`USER_GUIDE.md`](USER_GUIDE.md) | Two-minute tour of the simple desktop app. |
@@ -138,6 +139,22 @@ curl -X POST http://127.0.0.1:8765/api/v1/charts/render `
 curl -X POST http://127.0.0.1:8765/api/v1/analyses/report `
   -H "Content-Type: application/json" `
   -d '{"analysis":"time_series_summary","params":{"time":"month","value":"revenue"},"use_pipeline":false}'
+
+# One-call column profile and ad-hoc read-only SQL (the prepared table is _src)
+curl "http://127.0.0.1:8765/api/v1/datasets/sales/profile"
+curl -X POST http://127.0.0.1:8765/api/v1/query/sql `
+  -H "Content-Type: application/json" `
+  -d '{"sql":"SELECT region, sum(amount) AS total FROM _src GROUP BY region ORDER BY total DESC"}'
+```
+
+The same surface is available from Python without writing HTTP by hand:
+
+```python
+from data_studio.api import DataStudioClient
+
+client = DataStudioClient("http://127.0.0.1:8765")
+print(client.dataset_profile("sales")["totals"])
+print(client.run_sql("SELECT count(*) AS n FROM _src"))
 ```
 
 Every analysis returns an `AnalysisResult` — typed tables, scalar metrics, diagnostics,

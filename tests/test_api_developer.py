@@ -129,6 +129,13 @@ def test_sql_endpoint_honours_the_row_limit(
         "SELECT 1; DROP TABLE sales",
         "INSTALL httpfs",
         "PRAGMA database_list",
+        "SELECT 1 --\r; DROP TABLE sales",
+        "SELECT 1; COMMIT; DROP TABLE sales",
+        "SELECT * FROM read_text('C:/Windows/win.ini')",
+        "SELECT * FROM \"read_text\"('C:/Windows/win.ini')",
+        "SELECT * FROM read_csv('http://example.com/data.csv')",
+        "SELECT * FROM glob('*')",
+        "SELECT * FROM query('SELECT 1')",
     ],
 )
 def test_sql_endpoint_rejects_statements_with_side_effects(
@@ -139,6 +146,55 @@ def test_sql_endpoint_rejects_statements_with_side_effects(
     response = client.post("/api/v1/query/sql", json={"sql": sql})
     assert response.status_code == 400, response.text
     assert "detail" in response.json()
+
+
+def test_sql_endpoint_leaves_the_project_untouched(
+    client: TestClient, tmp_path: Path
+) -> None:
+    open_project(client, tmp_path / "Demo")
+    upload_sales(client)
+    response = client.post(
+        "/api/v1/query/sql", json={"sql": "SELECT 1; COMMIT; DROP TABLE sales"}
+    )
+    assert response.status_code == 400
+    datasets = client.get("/api/v1/datasets").json()
+    assert [item["id"] for item in datasets] == ["sales"]
+
+
+@pytest.mark.parametrize("sql", [None, "", "   ", 42])
+def test_sql_endpoint_rejects_missing_sql(
+    client: TestClient, tmp_path: Path, sql: Any
+) -> None:
+    open_project(client, tmp_path / "Demo")
+    upload_sales(client)
+    response = client.post("/api/v1/query/sql", json={"sql": sql})
+    assert response.status_code == 400
+    assert "sql" in response.json()["detail"]
+
+
+def test_sql_endpoint_rejects_a_non_boolean_use_pipeline(
+    client: TestClient, tmp_path: Path
+) -> None:
+    open_project(client, tmp_path / "Demo")
+    upload_sales(client)
+    response = client.post(
+        "/api/v1/query/sql", json={"sql": "SELECT 1", "use_pipeline": "false"}
+    )
+    assert response.status_code == 400
+    assert "use_pipeline" in response.json()["detail"]
+
+
+def test_sql_endpoint_turns_non_finite_numbers_into_null(
+    client: TestClient, tmp_path: Path
+) -> None:
+    open_project(client, tmp_path / "Demo")
+    upload_sales(client)
+    response = client.post(
+        "/api/v1/query/sql",
+        json={"sql": "SELECT 'nan'::DOUBLE AS x, 'inf'::DOUBLE AS y"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["rows"] == [[None, None]]
 
 
 def test_sql_endpoint_ignores_keywords_inside_strings(
@@ -190,9 +246,12 @@ def test_sql_endpoint_requires_a_project(client: TestClient) -> None:
     assert "No project" in response.json()["detail"]
 
 
-def test_engine_read_only_query_rolls_back_side_effects() -> None:
+def test_engine_read_only_query_rejects_writes() -> None:
     with DuckDBEngine() as engine:
-        engine.query_read_only("CREATE TABLE sneak AS SELECT 1 AS value")
+        with pytest.raises(ValueError, match="SELECT"):
+            engine.query_read_only("CREATE TABLE sneak AS SELECT 1 AS value")
+        with pytest.raises(ValueError, match="one SQL statement"):
+            engine.query_read_only("SELECT 1; DROP TABLE keep")
         remaining = engine.query(
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema = 'main' AND table_name = 'sneak'"
@@ -326,6 +385,31 @@ def test_client_raises_api_error_with_the_server_detail(
         client.run_analysis("nope")
     assert info.value.status == 400
     assert info.value.detail == "Unknown analysis"
+
+
+def test_client_flattens_validation_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = b'{"detail": [{"msg": "field required", "loc": ["body", "spec"]}]}'
+
+    def failing(
+        req: urlrequest.Request, timeout: float | None = None
+    ) -> FakeResponse:
+        raise urlerror.HTTPError(
+            req.full_url, 422, "Unprocessable Entity", {}, io.BytesIO(body)
+        )
+
+    monkeypatch.setattr(urlrequest, "urlopen", failing)
+    client = DataStudioClient("http://example.test")
+    with pytest.raises(APIError) as info:
+        client.run_experiment({})
+    assert info.value.status == 422
+    assert info.value.detail == "field required"
+
+
+def test_client_rejects_a_bad_timeout() -> None:
+    with pytest.raises(ValueError, match="timeout"):
+        DataStudioClient(timeout=0)
 
 
 def test_client_reports_an_unreachable_server(
