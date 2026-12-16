@@ -132,4 +132,4 @@ def test_survey_registered() -> None:
         "strata",
         "confidence",
     ]
-    assert len(DEFAULT_ANALYSIS_REGISTRY) == 19
+    assert len(DEFAULT_ANALYSIS_REGISTRY) == 20
