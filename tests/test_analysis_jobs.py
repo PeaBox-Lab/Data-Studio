@@ -47,6 +47,24 @@ def _submit(test_client: TestClient, payload: dict[str, Any]) -> dict[str, Any]:
     return response.json()
 
 
+def test_workspace_surfaces_background_jobs() -> None:
+    html = (
+        Path(__file__).resolve().parent.parent
+        / "data_studio"
+        / "api"
+        / "static"
+        / "index.html"
+    ).read_text(encoding="utf-8")
+    for marker in (
+        'id="runAnalysisJob"',
+        'id="cancelAnalysisJob"',
+        'id="analysisJobBar"',
+        "/api/v1/analyses/jobs",
+        "pollAnalysisJob",
+    ):
+        assert marker in html
+
+
 def test_job_runs_and_matches_sync_result(client: TestClient) -> None:
     payload = {
         "analysis": "kaplan_meier",

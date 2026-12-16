@@ -410,6 +410,9 @@
   .formula-card #formulaTarget { width: auto; min-width: 140px; }
   .formula-card #formulaInput { flex: 1 1 auto; min-width: 220px; }
   .formula-check { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); }
+  .job-bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); }
+  .job-bar[hidden] { display: none; }
+  .job-bar [role="status"] { flex: 1; }
   .formula-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .formula-find { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   .formula-find input { flex: 1 1 160px; }
@@ -880,7 +883,11 @@
               <p class="hint" id="analysisHelp">Pick an analysis from the catalog. Categories are collapsible; the search box filters across all of them.</p>
               <div id="analysisForm" class="form-grid"></div>
               <label class="check" data-tip="On: analyse the cleaned pipeline output, matching the preview.\nOff: analyse the raw stored dataset."><input type="checkbox" id="usePipeline" checked> Analyze the cleaned pipeline output</label>
-              <div class="actions"><button class="btn primary" id="runAnalysis" disabled>Run analysis</button></div>
+              <div class="actions"><button class="btn primary" id="runAnalysis" disabled>Run analysis</button><button class="btn" id="runAnalysisJob" disabled data-tip="Runs in the background on the server; you can cancel it and keep working. Polls until it finishes.">Run in background</button></div>
+              <div class="job-bar" id="analysisJobBar" hidden>
+                <span role="status" id="analysisJobStatus"></span>
+                <button class="btn ghost sm" id="cancelAnalysisJob" disabled>Cancel job</button>
+              </div>
               <p class="status" id="analysisStatus"></p>
             </div>
           </div>
@@ -1385,6 +1392,7 @@ const state = {
   selectedAnalysis: null,
   analysisResult: null,
   lastAnalysisRequest: null,
+  analysisJobId: null,
   saved: [],
   savedErrors: [],
   savedSchedules: ["manual", "on_open", "hourly", "daily"],
@@ -2502,6 +2510,7 @@ function focusAnalysis(analysis, params) {
   document.getElementById("analysisCategory").hidden = false;
   document.getElementById("analysisCategory").textContent = humanize(analysis.category);
   document.getElementById("runAnalysis").disabled = false;
+  document.getElementById("runAnalysisJob").disabled = false;
   const form = document.getElementById("analysisForm");
   renderParamForm(form, analysis.params, "analysis");
   if (params) applyParamValues(form, params);
@@ -2514,24 +2523,127 @@ function selectAnalysis(analysis) {
   focusAnalysis(analysis, null);
   document.getElementById("analysisKind").hidden = true;
   setStatus("analysisStatus", "");
+  detachAnalysisJob();
   renderAnalysisResult();
 }
 
-async function runAnalysis() {
-  if (!state.selectedAnalysis) return;
+function analysisPayload() {
+  if (!state.selectedAnalysis) return null;
   let params = {};
   try {
     params = readParams(document.getElementById("analysisForm"));
   } catch (error) {
     setStatus("analysisStatus", error.message, true);
-    return;
+    return null;
   }
-  const payload = {
+  return {
     analysis: state.selectedAnalysis.name,
     params,
     dataset: state.selectedDataset || null,
     use_pipeline: document.getElementById("usePipeline").checked
   };
+}
+
+let analysisJobTimer = null;
+
+function stopAnalysisJobPolling() {
+  if (analysisJobTimer !== null) {
+    clearInterval(analysisJobTimer);
+    analysisJobTimer = null;
+  }
+}
+
+function setAnalysisJobBar(text, cancellable) {
+  const bar = document.getElementById("analysisJobBar");
+  const status = document.getElementById("analysisJobStatus");
+  const cancel = document.getElementById("cancelAnalysisJob");
+  if (!bar || !status || !cancel) return;
+  bar.hidden = text === "";
+  status.textContent = text;
+  cancel.disabled = !cancellable;
+}
+
+function detachAnalysisJob() {
+  stopAnalysisJobPolling();
+  if (state.analysisJobId) {
+    state.analysisJobId = null;
+    setAnalysisJobBar("", false);
+    setStatus("analysisStatus", "Background job detached; it keeps running on the server.");
+  }
+}
+
+async function pollAnalysisJob() {
+  const jobId = state.analysisJobId;
+  if (!jobId) return;
+  let job;
+  try {
+    job = await api(`/api/v1/analyses/jobs/${encodeURIComponent(jobId)}`);
+  } catch (error) {
+    stopAnalysisJobPolling();
+    setAnalysisJobBar(`Could not poll the background job: ${error.message}`, false);
+    return;
+  }
+  if (job.status === "done") {
+    stopAnalysisJobPolling();
+    state.analysisJobId = null;
+    state.analysisResult = job.result;
+    renderAnalysisResult();
+    setAnalysisJobBar("Background job finished.", false);
+    toast(`${job.result.title} completed.`, "success");
+  } else if (job.status === "error") {
+    stopAnalysisJobPolling();
+    state.analysisJobId = null;
+    setAnalysisJobBar(`Background job failed: ${job.error || "unknown error"}`, false);
+  } else if (job.status === "cancelled") {
+    stopAnalysisJobPolling();
+    state.analysisJobId = null;
+    setAnalysisJobBar("Background job cancelled.", false);
+  } else if (job.cancel_requested) {
+    setAnalysisJobBar("Cancelling… the result will be discarded.", false);
+  } else {
+    setAnalysisJobBar(`Background job ${job.status}…`, true);
+  }
+}
+
+async function runAnalysisJob() {
+  const payload = analysisPayload();
+  if (!payload) return;
+  stopAnalysisJobPolling();
+  const job = await task(
+    () => api("/api/v1/analyses/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }),
+    "analysisStatus",
+    "Job queued."
+  );
+  if (!job) return;
+  state.analysisJobId = job.job_id;
+  state.lastAnalysisRequest = payload;
+  setAnalysisJobBar("Background job queued…", true);
+  pollAnalysisJob();
+  analysisJobTimer = setInterval(pollAnalysisJob, 700);
+}
+
+async function cancelAnalysisJob() {
+  const jobId = state.analysisJobId;
+  if (!jobId) return;
+  try {
+    const job = await api(`/api/v1/analyses/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+    if (job.status === "cancelled") {
+      setAnalysisJobBar("Background job cancelled.", false);
+    } else {
+      setAnalysisJobBar("Cancelling… the result will be discarded.", false);
+    }
+  } catch (error) {
+    setAnalysisJobBar(`Could not cancel the background job: ${error.message}`, true);
+  }
+}
+
+async function runAnalysis() {
+  const payload = analysisPayload();
+  if (!payload) return;
   const result = await task(
     () => api("/api/v1/analyses/run", {
       method: "POST",
@@ -5422,6 +5534,8 @@ function bindEvents() {
   ));
 
   document.getElementById("runAnalysis").addEventListener("click", runAnalysis);
+  document.getElementById("runAnalysisJob")?.addEventListener("click", runAnalysisJob);
+  document.getElementById("cancelAnalysisJob")?.addEventListener("click", cancelAnalysisJob);
   document.getElementById("analysisSearch").addEventListener("input", (event) => {
     state.analysisQuery = event.target.value;
     renderAnalysisList();
