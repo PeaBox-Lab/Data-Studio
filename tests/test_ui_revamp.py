@@ -374,6 +374,37 @@ def test_apply_step_joins_and_unions_other_tables() -> None:
     )
     assert len(stacked) == 3
 
+    other = pd.DataFrame({"id": [2, 3], "amount": [20.0, 30.0]})
+    common = apply_step(left, "intersect", {"dataset": "other"}, {"other": other})
+    assert common["id"].tolist() == [2]
+    remaining = apply_step(left, "except", {"dataset": "other"}, {"other": other})
+    assert remaining["id"].tolist() == [1]
+
+
+def test_apply_join_step_end_to_end(window, app: QApplication) -> None:
+    first = pd.DataFrame({"id": [1, 2], "amount": [10.0, 20.0]})
+    second = pd.DataFrame({"id": [1, 2], "label": ["a", "b"]})
+    window.load_frame(
+        first,
+        name="first.csv",
+        remember=False,
+        workbook={"First": first, "Second": second},
+        sheet="First",
+    )
+    assert _select_list_item(window, window.step_list, "join")
+    window._on_step_selected(window.step_list.currentItem())
+    window._step_param_widgets["left_on"].setText("id")
+    window._step_param_widgets["right_on"].setText("id")
+
+    window._on_apply_step()
+    _wait_background(app, lambda: "label" in window.current_frame().columns)
+
+    assert window.current_frame()["label"].tolist() == ["a", "b"]
+    assert window.header_undo_btn.isEnabled()
+
+    window.undo()
+    assert "label" not in window.current_frame().columns
+
 
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:
     frame = pd.DataFrame(

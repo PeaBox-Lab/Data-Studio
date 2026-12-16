@@ -1539,7 +1539,11 @@ class MainWindow(QMainWindow):
 
         friendly = str((entry or {}).get("friendly_name") or step_name)
         datasets: dict[str, pd.DataFrame] | None = None
-        if step_name in {"join", "union"}:
+        needs_datasets = any(
+            param.get("kind") == "dataset" or param.get("name") == "datasets"
+            for param in (entry or {}).get("params", [])
+        )
+        if needs_datasets:
             datasets = {
                 name: frame
                 for name, frame in self._workbook.items()
