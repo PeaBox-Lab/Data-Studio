@@ -13,7 +13,16 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pandas as pd
-from PySide6.QtCore import QAbstractTableModel, QByteArray, QSettings, Qt, Signal
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QByteArray,
+    QObject,
+    QRunnable,
+    QSettings,
+    Qt,
+    QThreadPool,
+    Signal,
+)
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -266,6 +275,37 @@ class ValidationDelegate(QStyledItemDelegate):
         super().setModelData(editor, model, index)
 
 
+class FunctionTask(QRunnable):
+    """Run one callable on a worker thread and deliver its outcome on the UI thread.
+
+    ``success`` is emitted with the return value, ``failure`` with the exception
+    text, and ``finished`` always last, so the window can re-enable its controls.
+    """
+
+    class Signals(QObject):
+        success = Signal(object)
+        failure = Signal(str)
+        finished = Signal()
+
+    def __init__(self, function: Any, *args: Any, **kwargs: Any) -> None:
+        super().__init__()
+        self._function = function
+        self._args = args
+        self._kwargs = kwargs
+        self.signals = FunctionTask.Signals()
+        self.setAutoDelete(True)
+
+    def run(self) -> None:
+        try:
+            outcome = self._function(*self._args, **self._kwargs)
+        except Exception as exc:  # report to the UI thread, never crash the pool
+            self.signals.failure.emit(str(exc))
+        else:
+            self.signals.success.emit(outcome)
+        finally:
+            self.signals.finished.emit()
+
+
 class MainWindow(QMainWindow):
     """The whole app: one window, five simple screens."""
 
@@ -301,6 +341,42 @@ class MainWindow(QMainWindow):
         search = getattr(self, "search_box", None)
         if search is not None:
             search.setFocus()
+
+    def run_in_background(
+        self,
+        function: Any,
+        *args: Any,
+        on_success: Any,
+        on_failure: Any,
+        busy_message: str = "Working…",
+        **kwargs: Any,
+    ) -> FunctionTask:
+        """Run ``function`` off the UI thread and dispatch its outcome back.
+
+        The status bar shows ``busy_message`` until the task finishes; the
+        outcome callbacks always run on the UI thread.
+        """
+
+        task = FunctionTask(function, *args, **kwargs)
+        # Keep a reference until the pool is done: a QRunnable queued for
+        # execution must not be garbage-collected before it runs.
+        running: list[FunctionTask] = getattr(self, "_background_tasks", [])
+        self._background_tasks = running
+        running.append(task)
+
+        def cleanup() -> None:
+            if task in running:
+                running.remove(task)
+            self.unsetCursor()
+            self.statusBar().showMessage("Done.", 4000)
+
+        task.signals.success.connect(on_success)
+        task.signals.failure.connect(on_failure)
+        task.signals.finished.connect(cleanup)
+        self.statusBar().showMessage(busy_message)
+        self.setCursor(Qt.BusyCursor)
+        QThreadPool.globalInstance().start(task)
+        return task
 
     # ------------------------------------------------------------- layout
 
@@ -1268,17 +1344,29 @@ class MainWindow(QMainWindow):
                         self.history.addItem(f"- Could not apply {step_name}: {exc}")
                     return
 
-        try:
-            updated = apply_step(df, step_name, params)
-        except Exception as exc:
-            self.statusBar().showMessage(f"Could not apply step: {exc}", 10000)
-            if hasattr(self, "history"):
-                self.history.addItem(f"- Could not apply {step_name}: {exc}")
-            return
-
         friendly = str((entry or {}).get("friendly_name") or step_name)
-        self.apply_change(updated, f"Applied step: {friendly}")
-        self.statusBar().showMessage(f"Applied {friendly}. Ctrl+Z to undo.", 6000)
+
+        def done(updated: pd.DataFrame) -> None:
+            self.apply_step_btn.setEnabled(True)
+            self.apply_change(updated, f"Applied step: {friendly}")
+            self.statusBar().showMessage(f"Applied {friendly}. Ctrl+Z to undo.", 6000)
+
+        def failed(message: str) -> None:
+            self.apply_step_btn.setEnabled(True)
+            self.statusBar().showMessage(f"Could not apply step: {message}", 10000)
+            if hasattr(self, "history"):
+                self.history.addItem(f"- Could not apply {step_name}: {message}")
+
+        self.apply_step_btn.setEnabled(False)
+        self.run_in_background(
+            apply_step,
+            df,
+            step_name,
+            params,
+            on_success=done,
+            on_failure=failed,
+            busy_message=f"Applying {friendly}…",
+        )
 
     def _analyze_page(self) -> QWidget:
         page = QWidget()
@@ -1691,16 +1779,28 @@ class MainWindow(QMainWindow):
         entries = list_analyses()
         entry = next((e for e in entries if e.get("name") == selected_name), {})
         title = str(entry.get("title") or selected_name)
-        try:
-            result = run_analysis(df, analysis_name=selected_name, params=params)
-        except Exception as exc:
-            self._show_analysis_error(title, str(exc))
-            return
-        self._display_result(result)
-        self._last_analysis_result = result
-        self._last_analysis_results = [result]
-        self.run_analysis_btn.setEnabled(True)
-        self.save_report_btn.setEnabled(True)
+
+        def done(result: Any) -> None:
+            self._display_result(result)
+            self._last_analysis_result = result
+            self._last_analysis_results = [result]
+            self.run_analysis_btn.setEnabled(True)
+            self.save_report_btn.setEnabled(True)
+
+        def failed(message: str) -> None:
+            self._show_analysis_error(title, message)
+            self.run_analysis_btn.setEnabled(True)
+
+        self.run_analysis_btn.setEnabled(False)
+        self.run_in_background(
+            run_analysis,
+            df,
+            selected_name,
+            params,
+            on_success=done,
+            on_failure=failed,
+            busy_message=f"Running {title}…",
+        )
 
     def _on_run_quick_profile(self) -> None:
         """Run the safe descriptive batch; report each outcome, never abort."""
@@ -1708,14 +1808,23 @@ class MainWindow(QMainWindow):
         if df.empty:
             QMessageBox.information(self, "No data", "Open a file first.")
             return
-        self.statusBar().showMessage("Running quick profile...", 3000)
-        QApplication.processEvents()
-        try:
-            outcomes = run_quick_profile(df)
-        except Exception as exc:
-            self._show_analysis_error("Quick profile", str(exc))
-            return
+        def failed(message: str) -> None:
+            self._show_analysis_error("Quick profile", message)
+            self.quick_profile_btn.setEnabled(True)
 
+        self.quick_profile_btn.setEnabled(False)
+        self.run_in_background(
+            run_quick_profile,
+            df,
+            on_success=self._show_quick_profile,
+            on_failure=failed,
+            busy_message="Running quick profile…",
+        )
+
+    def _show_quick_profile(self, outcomes: list[dict[str, Any]]) -> None:
+        """Render a finished quick-profile batch (runs on the UI thread)."""
+
+        self.quick_profile_btn.setEnabled(True)
         lines: list[str] = []
         diag_lines: list[str] = []
         results: list[Any] = []

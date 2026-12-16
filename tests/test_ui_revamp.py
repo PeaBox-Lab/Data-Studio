@@ -30,11 +30,29 @@ def window(app: QApplication, monkeypatch: pytest.MonkeyPatch):
     from data_studio.ui.app import MainWindow
 
     win = MainWindow()
+    win.app_ref = app  # background tasks are dispatched through the app
     win.show()
     app.processEvents()
     yield win
     win.close()
     app.processEvents()
+
+
+def _wait_background(app: QApplication, condition=None, timeout: float = 60.0) -> None:
+    """Process events until ``condition`` holds and the thread pool is idle."""
+    import time
+
+    from PySide6.QtCore import QThreadPool
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        idle = QThreadPool.globalInstance().activeThreadCount() == 0
+        if idle and (condition is None or condition()):
+            app.processEvents()
+            return
+        time.sleep(0.01)
+    raise TimeoutError("background UI task did not finish")
 
 
 def _select_list_item(window, list_widget, code: str) -> bool:
@@ -116,11 +134,17 @@ def test_analysis_run_and_proportion_blank_option(window) -> None:
     assert _select_list_item(window, window.analysis_list, "descriptive_stats")
     window._on_analysis_selected(window.analysis_list.currentItem())
     window._on_run_analysis()
+    _wait_background(
+        window.app_ref, lambda: "Summarised" in window.result_box.toPlainText()
+    )
     assert "Summarised" in window.result_box.toPlainText()
 
     assert _select_list_item(window, window.analysis_list, "proportion_test")
     window._on_analysis_selected(window.analysis_list.currentItem())
     window._on_run_analysis()
+    _wait_background(
+        window.app_ref, lambda: "proportion" in window.result_box.toPlainText().lower()
+    )
     assert "proportion" in window.result_box.toPlainText().lower()
 
 
@@ -128,9 +152,22 @@ def test_result_tabs_visibility(window) -> None:
     assert _select_list_item(window, window.analysis_list, "descriptive_stats")
     window._on_analysis_selected(window.analysis_list.currentItem())
     window._on_run_analysis()
+    _wait_background(window.app_ref, lambda: window.result_tabs.isTabVisible(1))
     assert window.result_tabs.isTabVisible(1)  # Tables
     assert not window.result_tabs.isTabVisible(2)  # Charts: none emitted
     assert window.result_tabs.tabText(0) == "Result"
+
+
+def test_analysis_runs_in_background(window) -> None:
+    """Heavy work must not block the UI thread: the button disables while it runs."""
+
+    assert _select_list_item(window, window.analysis_list, "descriptive_stats")
+    window._on_analysis_selected(window.analysis_list.currentItem())
+    window._on_run_analysis()
+    assert window.run_analysis_btn.isEnabled() is False  # dispatched, not blocked
+    _wait_background(window.app_ref, lambda: window.run_analysis_btn.isEnabled())
+    assert window.run_analysis_btn.isEnabled() is True
+    assert window.result_box.toPlainText()
 
 
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:
