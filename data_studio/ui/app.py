@@ -2419,8 +2419,8 @@ Ctrl+F search the table.
    'Allowed values…' on Data restricts a column to a dropdown list.
 
 4. Insights
-   'Insights -> Analyses' picks from 17 built-in analyses (summary stats,
-   tests, regression, time-series). Pick one on the left, check its options
+   'Insights -> Analyses' picks from 18 built-in analyses (summary stats,
+   tests, regression, time-series, survival). Pick one on the left, check its options
    on the right (sensible columns are already chosen), then Run analysis.
    'Run quick profile' runs several safe descriptive analyses in one go and
    lists anything your table cannot support, with the reason.

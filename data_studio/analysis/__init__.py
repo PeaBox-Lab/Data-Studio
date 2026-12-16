@@ -7,7 +7,7 @@ objects, so the HTTP API, the CLI and the workspace all render the same numbers.
 
 from __future__ import annotations
 
-from . import descriptive, inference, timeseries
+from . import descriptive, inference, survival, timeseries
 from .registry import (
     AnalysisContext,
     AnalysisDefinition,
@@ -28,7 +28,12 @@ def build_registry() -> AnalysisRegistry:
     """Create a fresh registry containing every built-in analysis."""
 
     return AnalysisRegistry(
-        (*descriptive.ANALYSES, *inference.ANALYSES, *timeseries.ANALYSES)
+        (
+            *descriptive.ANALYSES,
+            *inference.ANALYSES,
+            *survival.ANALYSES,
+            *timeseries.ANALYSES,
+        )
     )
 
 
@@ -49,5 +54,6 @@ __all__ = [
     "inference",
     "input_fingerprint",
     "slugify",
+    "survival",
     "timeseries",
 ]

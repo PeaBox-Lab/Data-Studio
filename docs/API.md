@@ -242,7 +242,7 @@ Every analysis returns the same typed envelope:
 }
 ```
 
-The 17 built-in analyses:
+The 18 built-in analyses:
 
 | Analysis | Required parameters | Optional parameters |
 |---|---|---|
@@ -263,6 +263,7 @@ The 17 built-in analyses:
 | `seasonal_decompose` | `time`, `value` | `period`, `model` (additive/multiplicative) |
 | `trend_test` | `time`, `value` | `alpha` |
 | `arima_forecast` | `time`, `value` | `p`, `d`, `q`, `horizon`, `backtest`, `trend`, `confidence` |
+| `kaplan_meier` | `duration`, `event` | `group`, `confidence` (0.95) |
 
 Batch request and response:
 

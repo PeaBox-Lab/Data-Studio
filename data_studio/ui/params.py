@@ -260,6 +260,18 @@ def _column_suggestion(
         return profile.first(
             profile.categoricals, profile.binaries, exclude=chosen
         )
+    if param_name == "duration":
+        return profile.first(profile.measures, profile.numeric, exclude=chosen)
+    if param_name == "event":
+        # Survival event indicators are usually binary; measures are only a
+        # fallback (a first numeric column is rarely a 0/1 indicator).
+        return profile.first(
+            profile.binary_numeric,
+            profile.binaries,
+            profile.measures,
+            profile.numeric,
+            exclude=chosen,
+        )
     if param_name == "other":
         return profile.first(profile.measures, profile.numeric, exclude=chosen)
     if analysis_name in _TEXT_STEPS:
