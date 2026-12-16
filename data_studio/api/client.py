@@ -458,6 +458,36 @@ class DataStudioClient:
             },
         )
 
+    def submit_analysis_job(
+        self,
+        analysis: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        dataset: str | None = None,
+        use_pipeline: bool = True,
+    ) -> dict[str, Any]:
+        """Queue an analysis in the background; poll :meth:`analysis_job`."""
+
+        return self._request(
+            "POST",
+            "/api/v1/analyses/jobs",
+            json_body={
+                "analysis": analysis,
+                "params": dict(params or {}),
+                "dataset": dataset,
+                "use_pipeline": use_pipeline,
+            },
+        )
+
+    def analysis_jobs(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/api/v1/analyses/jobs")
+
+    def analysis_job(self, job_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/api/v1/analyses/jobs/{job_id}")
+
+    def cancel_analysis_job(self, job_id: str) -> dict[str, Any]:
+        return self._request("DELETE", f"/api/v1/analyses/jobs/{job_id}")
+
     def analysis_report(
         self,
         analyses: Mapping[str, Any] | Sequence[Mapping[str, Any]],

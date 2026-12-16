@@ -18,8 +18,11 @@ import os
 import re
 import secrets
 import tempfile
+import threading
+import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from pathlib import Path
@@ -285,6 +288,64 @@ def _initial_token(token: str | None) -> str | None:
     return candidate or None
 
 
+def _job_worker_count() -> int:
+    try:
+        count = int(os.environ.get("DATA_STUDIO_ANALYSIS_WORKERS", "2"))
+    except ValueError:
+        return 2
+    return count if count > 0 else 2
+
+
+_JOB_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_job_worker_count(), thread_name_prefix="data-studio-analysis"
+)
+
+
+@dataclass
+class _AnalysisJob:
+    """One queued background analysis (see ``POST /api/v1/analyses/jobs``).
+
+    The job captures the project root, dataset and pipeline choice at
+    submission time, so switching projects afterwards never changes what a
+    queued job runs against. Workers open a fresh ``Project`` (their own
+    engine) rather than sharing the request-thread engine.
+    """
+
+    job_id: str
+    analysis: str
+    params: dict[str, Any]
+    dataset: str | None
+    use_pipeline: bool
+    project_root: str
+    status: str = "queued"  # queued | running | done | error | cancelled
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    started_at: str | None = None
+    finished_at: str | None = None
+    cancel_requested: bool = False
+    future: Future[Any] | None = field(default=None, repr=False, compare=False)
+
+    def to_dict(self, *, include_result: bool = True) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "job_id": self.job_id,
+            "analysis": self.analysis,
+            "params": self.params,
+            "dataset": self.dataset,
+            "use_pipeline": self.use_pipeline,
+            "project_root": self.project_root,
+            "status": self.status,
+            "error": self.error,
+            "created_at": self.created_at,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "cancel_requested": self.cancel_requested,
+        }
+        if include_result:
+            payload["result"] = self.result
+        return payload
+
+
 def create_app(
     project_root: str | Path | None = None,
     *,
@@ -336,6 +397,59 @@ def create_app(
         app.state.plugins = load_plugins()
     except Exception:  # plugin discovery must never block startup
         app.state.plugins = default_plugin_manager()
+
+    # -- background analysis jobs -------------------------------------------
+    # Jobs live only in memory for this app instance. Each worker opens its
+    # own Project on the captured root, so no engine is shared across threads.
+
+    analysis_jobs: dict[str, _AnalysisJob] = {}
+    analysis_jobs_lock = threading.Lock()
+    app.state.analysis_jobs = analysis_jobs
+
+    def _now_iso() -> str:
+        return datetime.now(UTC).isoformat()
+
+    def _execute_analysis_job(job: _AnalysisJob) -> None:
+        with analysis_jobs_lock:
+            if job.cancel_requested:
+                job.status = "cancelled"
+                job.finished_at = _now_iso()
+                return
+            job.status = "running"
+            job.started_at = _now_iso()
+        outcome: dict[str, Any] | None = None
+        failure: str | None = None
+        try:
+            with Project.open(job.project_root) as job_project:
+                context = job_project.analysis_context(
+                    dataset_id=job.dataset, use_pipeline=job.use_pipeline
+                )
+                outcome = DEFAULT_ANALYSIS_REGISTRY.run(
+                    job.analysis, context, job.params
+                ).to_dict()
+        except Exception as exc:  # a worker must never die without recording why
+            failure = str(exc)
+        with analysis_jobs_lock:
+            if job.cancel_requested:
+                # Running jobs cannot be interrupted mid-analysis; the
+                # computed outcome is discarded instead.
+                job.status = "cancelled"
+            elif failure is not None:
+                job.status = "error"
+                job.error = failure
+            else:
+                job.status = "done"
+                job.result = outcome
+            job.finished_at = _now_iso()
+
+    def _get_job(job_id: str) -> _AnalysisJob:
+        with analysis_jobs_lock:
+            job = analysis_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(
+                status_code=404, detail=f"Unknown analysis job {job_id!r}."
+            )
+        return job
 
     # -- error handling ----------------------------------------------------
 
@@ -1143,6 +1257,66 @@ def create_app(
             "succeeded": succeeded,
             "failed": len(results) - succeeded,
         }
+
+    @app.post("/api/v1/analyses/jobs", tags=["analyses"], status_code=202)
+    def submit_analysis_job(payload: dict[str, Any]) -> dict[str, Any]:
+        """Queue one analysis on a worker thread; poll ``GET /analyses/jobs/{id}``.
+
+        Body mirrors ``/analyses/run``. Unknown analyses/parameters and an
+        unknown dataset fail fast with 400 at submission; execution errors
+        surface later as ``status: "error"`` on the job.
+        """
+
+        name = payload.get("analysis")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("An object with an 'analysis' name is required.")
+        params = payload.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise ValueError("Analysis 'params' must be an object.")
+        DEFAULT_ANALYSIS_REGISTRY.get(name).validate(params)
+        dataset = parse_requested_dataset(payload)
+        if dataset:
+            project().dataset_entry(dataset)
+        job = _AnalysisJob(
+            job_id=uuid.uuid4().hex,
+            analysis=name,
+            params=dict(params),
+            dataset=dataset,
+            use_pipeline=bool(payload.get("use_pipeline", True)),
+            project_root=str(project().root),
+        )
+        with analysis_jobs_lock:
+            analysis_jobs[job.job_id] = job
+        job.future = _JOB_EXECUTOR.submit(_execute_analysis_job, job)
+        return job.to_dict(include_result=False)
+
+    @app.get("/api/v1/analyses/jobs", tags=["analyses"])
+    def list_analysis_jobs() -> list[dict[str, Any]]:
+        with analysis_jobs_lock:
+            jobs = list(analysis_jobs.values())
+        return [job.to_dict(include_result=False) for job in reversed(jobs)]
+
+    @app.get("/api/v1/analyses/jobs/{job_id}", tags=["analyses"])
+    def get_analysis_job(job_id: str) -> dict[str, Any]:
+        return _get_job(job_id).to_dict()
+
+    @app.delete("/api/v1/analyses/jobs/{job_id}", tags=["analyses"])
+    def cancel_analysis_job(job_id: str) -> dict[str, Any]:
+        """Cancel a queued job, or flag a running one for its result to be discarded.
+
+        Finished jobs (done/error/cancelled) are returned unchanged.
+        """
+
+        job = _get_job(job_id)
+        with analysis_jobs_lock:
+            if job.status == "queued" and job.future is not None and job.future.cancel():
+                job.status = "cancelled"
+                job.finished_at = _now_iso()
+            elif job.status in ("queued", "running"):
+                job.cancel_requested = True
+        return job.to_dict()
 
     # -- saved analyses ----------------------------------------------------
 

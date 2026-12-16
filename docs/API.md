@@ -210,6 +210,10 @@ hostile SQL: run the server on localhost, or set an API token when exposing it.
 | `GET` | `/api/v1/analyses` | Catalog with titles, categories and typed parameters. |
 | `POST` | `/api/v1/analyses/run` | Run one analysis and return its `AnalysisResult`. |
 | `POST` | `/api/v1/analyses/batch` | Run many; one failure does not abort the rest. |
+| `POST` | `/api/v1/analyses/jobs` | Queue one analysis in the background (202 + `job_id`); same body as `/run`. |
+| `GET` | `/api/v1/analyses/jobs` | List queued/recent jobs, newest first (summaries without results). |
+| `GET` | `/api/v1/analyses/jobs/{job_id}` | One job: `queued`/`running`/`done`/`error`/`cancelled`, plus its result when done. |
+| `DELETE` | `/api/v1/analyses/jobs/{job_id}` | Cancel a queued job; a running job finishes but its result is discarded. |
 | `POST` | `/api/v1/analyses/report` | Render one or more results into a self-contained HTML report. |
 | `POST` | `/api/v1/charts/render` | Render chart specs to SVG. |
 
@@ -223,6 +227,14 @@ Run request:
   "use_pipeline": true
 }
 ```
+
+**Background jobs** run the same request on a worker pool (2 threads by
+default, `DATA_STUDIO_ANALYSIS_WORKERS` to change): submission validates the
+analysis, parameters and dataset immediately (400/404), then returns
+`202 {"job_id": ...}`. Poll the job until `done` (result attached), `error`
+(message attached) or `cancelled`. Jobs are in-memory only and capture the
+project/dataset at submission time; each worker opens its own project
+connection, so results match `/run` exactly.
 
 Every analysis returns the same typed envelope:
 
