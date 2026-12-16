@@ -22,6 +22,20 @@ powershell -ExecutionPolicy Bypass -File scripts\package_desktop.ps1
 # -> dist\DataStudio-<version>-windows-x64.zip (portable copy)
 ```
 
+To build a signed Windows installer instead:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\package_msi.ps1
+# -> dist\DataStudio-<version>-windows-x64.msi (signed)
+```
+
+By default it creates and trusts a self-signed development certificate and
+installs per user, so no administrator rights are needed. Pass
+`-PfxPath`/`-PfxPassword` for a real certificate and `-PerMachine` for an
+all-users install. It needs WiX 7
+(`winget install WiXToolset.WiXCLI`, then `wix eula accept wix7`) and
+`osslsigncode` (`winget install MichalTrojnara.osslsigncode`).
+
 Or run the steps by hand: `pip install pyinstaller`, then
 `python -m PyInstaller scripts\desktop.spec --noconfirm` and start
 `dist\DataStudio\DataStudio.exe`.

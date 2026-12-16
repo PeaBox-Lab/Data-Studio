@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\package_desktop.ps1
 #
 # Result: dist\DataStudio\DataStudio.exe and dist\DataStudio-<version>-windows-x64.zip
-# A signed MSI additionally needs code-signing certificates and WiX/Inno Setup.
+# For a signed MSI installer use scripts\package_msi.ps1 instead.
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
