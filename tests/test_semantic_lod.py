@@ -53,6 +53,11 @@ def _model() -> SemanticModel:
             SemanticMeasure(
                 "region_avg", "lod_fixed(region, avg(amount))", "Region average"
             ),
+            SemanticMeasure(
+                "month_excluded",
+                "lod_exclude(month_start, sum(amount))",
+                "Region total ignoring month",
+            ),
         ),
         default_table="sales",
     )
@@ -65,7 +70,14 @@ def test_lod_fixed_broadcasts_per_fixed_dimension(tmp_path: Path) -> None:
         result = engine.query(
             SemanticQuery(
                 dimensions=["region", "month"],
-                measures=["total", "region_total", "share", "region_rows", "region_avg"],
+                measures=[
+                    "total",
+                    "region_total",
+                    "share",
+                    "region_rows",
+                    "region_avg",
+                    "month_excluded",
+                ],
             )
         )
         by_key = {
@@ -77,6 +89,8 @@ def test_lod_fixed_broadcasts_per_fixed_dimension(tmp_path: Path) -> None:
         assert north_jan["share"] == pytest.approx(0.25)
         assert north_jan["region_rows"] == 2
         assert north_jan["region_avg"] == pytest.approx(20.0)
+        # EXCLUDE computes at the view grain minus month: the region total.
+        assert north_jan["month_excluded"] == 40.0
         assert by_key[("North", "2024-02-01")]["share"] == pytest.approx(0.75)
         assert by_key[("South", "2024-01-01")]["region_total"] == 40.0
         assert by_key[("South", "2024-02-01")]["share"] == pytest.approx(0.5)
@@ -166,9 +180,103 @@ def test_lod_dsl_errors() -> None:
             sql=f'"t"."{name}"', table="t", name=name, numeric=name == "amount"
         )
 
-    with pytest.raises(MeasureError, match="at least one fixed dimension"):
+    with pytest.raises(MeasureError, match="at least one dimension"):
         compile_measure("lod_fixed(sum(amount))", resolve)
     with pytest.raises(MeasureError, match="lod_fixed expects"):
         compile_measure("lod_fixed(region)", resolve)
     with pytest.raises(MeasureError):
         compile_measure("lod_fixed(region, sum(amount) + 1)", resolve)
+    with pytest.raises(MeasureError, match="at least one dimension"):
+        compile_measure("lod_include(sum(amount))", resolve)
+    with pytest.raises(MeasureError, match="cannot fold"):
+        compile_measure("lod_include(region, count_distinct(amount))", resolve)
+
+
+def test_lod_include_and_exclude_compile() -> None:
+    from data_studio.semantic.dsl import ResolvedColumn
+
+    def resolve(name: str) -> ResolvedColumn:
+        return ResolvedColumn(
+            sql=f'"t"."{name}"', table="t", name=name, numeric=name == "amount"
+        )
+
+    included = compile_measure("lod_include(month, avg(amount))", resolve)
+    assert included.lods[0].kind == "include"
+    assert included.lods[0].function == "avg"
+    excluded = compile_measure("lod_exclude(month, sum(amount))", resolve)
+    assert excluded.lods[0].kind == "exclude"
+    assert excluded.lods[0].function == "sum"
+    assert referenced_columns("lod_exclude(month, sum(amount))") == (
+        "month",
+        "amount",
+    )
+
+
+def test_lod_include_folds_back_to_view_grain(tmp_path: Path) -> None:
+    rows = [
+        {"region": "East", "month": "2024-01-01", "amount": 10.0},
+        {"region": "East", "month": "2024-01-01", "amount": 20.0},
+        {"region": "East", "month": "2024-02-01", "amount": 60.0},
+        {"region": "West", "month": "2024-01-01", "amount": 40.0},
+    ]
+    source = tmp_path / "uneven.csv"
+    pd.DataFrame(rows).to_csv(source, index=False)
+    project = Project.create(tmp_path / "include_proj")
+    project.add_dataset(source, dataset_id="sales")
+    model = SemanticModel(
+        name="Sales",
+        tables=(SemanticTable("sales", "sales"),),
+        dimensions=(
+            SemanticDimension("region", "sales", "region"),
+            SemanticDimension("month", "sales", "month"),
+        ),
+        measures=(
+            SemanticMeasure("total", "sum(amount)", "Total"),
+            SemanticMeasure("plain_avg", "avg(amount)", "Average"),
+            SemanticMeasure(
+                "monthly_avg",
+                "lod_include(month, avg(amount))",
+                "Average of monthly averages",
+            ),
+            SemanticMeasure(
+                "monthly_sum",
+                "lod_include(month, sum(amount))",
+                "Sum of monthly sums",
+            ),
+        ),
+        default_table="sales",
+    )
+    try:
+        engine = SemanticEngine(project, model, use_pipeline=False)
+        result = engine.query(
+            SemanticQuery(
+                dimensions=["region"],
+                measures=["total", "plain_avg", "monthly_avg", "monthly_sum"],
+            )
+        )
+        by_region = {row["region"]: row for row in result.rows}
+        east = by_region["East"]
+        assert east["total"] == 90.0
+        assert east["plain_avg"] == pytest.approx(30.0)  # (10 + 20 + 60) / 3
+        # Monthly averages are 15 and 60; INCLUDE averages those.
+        assert east["monthly_avg"] == pytest.approx(37.5)
+        # SUM folds back to the region total exactly.
+        assert east["monthly_sum"] == 90.0
+        assert by_region["West"]["monthly_avg"] == pytest.approx(40.0)
+        assert by_region["West"]["monthly_sum"] == 40.0
+    finally:
+        project.close()
+
+
+def test_lod_exclude_of_unviewed_dimension_is_noop(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    try:
+        engine = SemanticEngine(project, _model(), use_pipeline=False)
+        result = engine.query(
+            SemanticQuery(dimensions=["region"], measures=["month_excluded"])
+        )
+        by_region = {row["region"]: row["month_excluded"] for row in result.rows}
+        # month is not in the view, so EXCLUDE has nothing to remove.
+        assert by_region == {"North": 40.0, "South": 40.0}
+    finally:
+        project.close()

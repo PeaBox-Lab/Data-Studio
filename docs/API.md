@@ -344,9 +344,13 @@ with no charting library or network access.
 
 Measures use a safe DSL, not SQL: `sum(amount)`, `sum(amount) / count()`,
 `sum(units) where region = 'North'`, `yoy_pct(sum(amount))`, `running_total(sum(amount))`,
-and Tableau-style FIXED LODs such as `lod_fixed(region, sum(amount))` (the fixed
+and Tableau-style level-of-detail aggregates: `lod_fixed(region, sum(amount))` (the fixed
 dimensions must be among the query dimensions; the aggregate is computed per
-fixed-dimension combination over the filtered rows and broadcast to each row).
+fixed-dimension combination over the filtered rows and broadcast to each row),
+`lod_exclude(month, sum(amount))` (computed at the view grain minus the listed
+dimensions), and `lod_include(month, avg(amount))` (computed at the view grain plus
+the listed dimensions, then folded back to the view grain with the matching aggregate;
+use `sum`, `avg`, `count`, `min` or `max`).
 Query request:
 
 ```json

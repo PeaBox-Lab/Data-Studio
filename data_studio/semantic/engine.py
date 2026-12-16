@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..engine.duckdb_engine import sql_literal
 from ..kernel.schema import TableSchema
-from .dsl import CompiledMeasure, MeasureError
+from .dsl import CompiledMeasure, LodRef, MeasureError, reaggregate_function
 from .model import GRAIN_PERIODS, Relationship, SemanticError, SemanticModel
 
 if TYPE_CHECKING:
@@ -439,7 +439,8 @@ class SemanticEngine:
             if compiled.needs_time_axis or compiled.windowed or compiled.lods:
                 raise SemanticError(
                     f"Measure {field!r} uses time intelligence, a window "
-                    "calculation or lod_fixed and cannot be used as a filter."
+                    "calculation or a level-of-detail (lod_*) measure and "
+                    "cannot be used as a filter."
                 )
             return compiled.sql, set(compiled.tables), True
         try:
@@ -491,6 +492,90 @@ class SemanticEngine:
         return f"{expression} {operator} {_literal(value)}"
 
     # -- query -------------------------------------------------------------
+
+    def _lod_cte(
+        self,
+        alias: str,
+        lod: LodRef,
+        group_sql: list[str],
+        group_set: set[str],
+        from_sql: list[str],
+        where: list[str],
+        measure_name: str,
+    ) -> tuple[str, str]:
+        """Build the CTE and LEFT JOIN for one level-of-detail reference."""
+
+        base = " ".join(from_sql)
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+
+        if lod.kind == "include":
+            # Aggregate at (view + included) grain, then fold back to the view
+            # grain with the matching aggregate so the join stays one row per
+            # view group (never multiplying the other measures).
+            inner_dims = [
+                *group_sql,
+                *(dim for dim in lod.dimensions if dim not in group_set),
+            ]
+            inner_cols = ", ".join(
+                f'{dim} AS "__dim_{i}"' for i, dim in enumerate(inner_dims)
+            )
+            inner = (
+                f'SELECT {inner_cols}, {lod.aggregate_sql} AS "__value" '
+                f"{base}{where_sql}"
+            )
+            if inner_dims:
+                inner += " GROUP BY " + ", ".join(inner_dims)
+            fold = reaggregate_function(lod.function)
+            if fold is None:  # the DSL rejects this; keep the engine honest
+                raise SemanticError(
+                    f"Measure {measure_name!r} uses lod_include(...) with "
+                    f"{lod.function!r}, which cannot fold back to the view grain."
+                )
+            if group_sql:
+                view_cols = ", ".join(
+                    f'"__dim_{i}"' for i in range(len(group_sql))
+                )
+                cte = (
+                    f'"{alias}" AS (SELECT {view_cols}, {fold}("__value") '
+                    f'AS "__value" FROM ({inner}) GROUP BY {view_cols})'
+                )
+            else:
+                cte = (
+                    f'"{alias}" AS (SELECT {fold}("__value") AS "__value" '
+                    f"FROM ({inner}))"
+                )
+            join_cond = " AND ".join(
+                f'"{alias}"."__dim_{i}" = {dim}'
+                for i, dim in enumerate(group_sql)
+            )
+            return cte, f'LEFT JOIN "{alias}" ON {join_cond or "TRUE"}'
+
+        if lod.kind == "fixed":
+            missing = [dim for dim in lod.dimensions if dim not in group_set]
+            if missing:
+                raise SemanticError(
+                    f"Measure {measure_name!r} uses lod_fixed(...) whose fixed "
+                    "dimensions must be among the query dimensions; add them "
+                    f"to the query (missing: {', '.join(missing)})."
+                )
+            join_dims = list(lod.dimensions)
+        else:  # exclude
+            excluded = set(lod.dimensions)
+            join_dims = [dim for dim in group_sql if dim not in excluded]
+        dim_cols = ", ".join(
+            f'{dim} AS "__dim_{i}"' for i, dim in enumerate(join_dims)
+        )
+        value_col = f'{lod.aggregate_sql} AS "__value"'
+        selected = f"{dim_cols}, {value_col}" if dim_cols else value_col
+        cte = f'"{alias}" AS (SELECT {selected} {base}{where_sql}'
+        if join_dims:
+            cte += " GROUP BY " + ", ".join(join_dims)
+        cte += ")"
+        join_cond = " AND ".join(
+            f'"{alias}"."__dim_{i}" = {dim}'
+            for i, dim in enumerate(join_dims)
+        )
+        return cte, f'LEFT JOIN "{alias}" ON {join_cond or "TRUE"}'
 
     def _build(self, query: SemanticQuery) -> tuple[str, list[str], list[str]]:
         base = query.table or self.model.default_table
@@ -555,48 +640,35 @@ class SemanticEngine:
             *self._join_plan(base, referenced),
         ]
 
-        # FIXED LOD measures: each distinct lod_fixed becomes a CTE over the
-        # same FROM/JOIN/WHERE, grouped by its fixed dimensions, LEFT JOINed
-        # back to the grouped query. The measure placeholder becomes
-        # MAX(lod value) — constant per group because the fixed dimensions
-        # are among the query's grouping dimensions.
+        # Level-of-detail measures: each distinct lod_* becomes a CTE over the
+        # same FROM/JOIN/WHERE, LEFT JOINed back to the grouped query. FIXED and
+        # EXCLUDE are constant per group, so the placeholder becomes
+        # MAX(lod value). INCLUDE aggregates at (view + included) grain inside
+        # the CTE and folds back to the view grain with the matching aggregate.
         lod_ctes: list[str] = []
         lod_joins: list[str] = []
-        lod_aliases: dict[tuple[tuple[str, ...], str], str] = {}
+        lod_aliases: dict[tuple[str, tuple[str, ...], str], str] = {}
         group_set = set(group_sql)
         measure_sql: list[str] = []
         for measure_name, compiled in compiled_measures:
             sql_text = compiled.sql
             for lod_index, lod in enumerate(compiled.lods):
-                missing = [dim for dim in lod.dimensions if dim not in group_set]
-                if missing:
-                    raise SemanticError(
-                        f"Measure {measure_name!r} uses lod_fixed(...) whose "
-                        "fixed dimensions must be among the query dimensions; "
-                        f"add them to the query (missing: {', '.join(missing)})."
-                    )
-                key = (lod.dimensions, lod.aggregate_sql)
+                key = (lod.kind, lod.dimensions, lod.aggregate_sql)
                 alias = lod_aliases.get(key)
                 if alias is None:
                     alias = f"__ds_lod_{len(lod_aliases)}"
                     lod_aliases[key] = alias
-                    dim_cols = ", ".join(
-                        f'{dim} AS "__dim_{i}"'
-                        for i, dim in enumerate(lod.dimensions)
+                    cte, join = self._lod_cte(
+                        alias,
+                        lod,
+                        group_sql,
+                        group_set,
+                        from_sql,
+                        where,
+                        measure_name,
                     )
-                    cte = (
-                        f'"{alias}" AS (SELECT {dim_cols}, '
-                        f'{lod.aggregate_sql} AS "__value" {" ".join(from_sql)}'
-                    )
-                    if where:
-                        cte += " WHERE " + " AND ".join(where)
-                    cte += " GROUP BY " + ", ".join(lod.dimensions) + ")"
                     lod_ctes.append(cte)
-                    join_cond = " AND ".join(
-                        f'"{alias}"."__dim_{i}" = {dim}'
-                        for i, dim in enumerate(lod.dimensions)
-                    )
-                    lod_joins.append(f'LEFT JOIN "{alias}" ON {join_cond}')
+                    lod_joins.append(join)
                 sql_text = sql_text.replace(
                     f'"__ds_lod_{lod_index}"', f'MAX("{alias}"."__value")'
                 )

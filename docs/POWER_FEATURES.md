@@ -54,7 +54,7 @@ analyses**.
 | Bins (fixed size / fixed count) | `bin` step: equal-width (optional start) or equal-count (NTILE) bins labelled as ranges, lower edges, or numbers |
 | Hierarchies + drill-down | Semantic model hierarchies (Calendar Year→Quarter→Month→Day), dashboard drill breadcrumbs |
 | Sets (dynamic IN/OUT) | `flag_duplicates`-style window flags + dashboard slicer/bookmark selections; full set algebra is a roadmap item |
-| LOD expressions (FIXED/INCLUDE/EXCLUDE) | FIXED: `lod_fixed(region, sum(amount))` measure (per-fixed-dimension aggregate broadcast to view rows; fixed dims must be in the query, CTE-joined by the semantic engine); INCLUDE/EXCLUDE remain a roadmap item |
+| LOD expressions (FIXED/INCLUDE/EXCLUDE) | `lod_fixed(region, sum(amount))`, `lod_exclude(month, sum(amount))` and `lod_include(month, avg(amount))` measures: FIXED/EXCLUDE broadcast a per-dimension aggregate to view rows (CTE-joined by the semantic engine, fixed dims must be in the query); INCLUDE aggregates at the view grain plus the listed dimensions and folds back to the view grain with the matching aggregate |
 | Table calculations (running total, % of total, rank, moving average, diff) | Semantic `running_total`, `pct_of_total`, `prev`; `window` step (lag/lead/rank/dense_rank/**percent_rank**/**ntile**/cumsum/rolling) at row grain |
 | Metadata: rename/hide/role/default aggregation | Semantic model dimensions/measures with roles and grains; rename step; schema roles on import |
 | Extracts vs live | Project datasets are Parquet extracts with checksums; `publish` bundles are the portable extract format |
@@ -68,6 +68,6 @@ analyses**.
 ## Deliberate non-goals / roadmap gaps
 
 - **Transpose as one step** — compose unpivot+pivot; a typed transpose is lossy everywhere.
-- **General LOD measures and set algebra** — R5 in `docs/REVAMP_ROADMAP.md`.
+- **General set algebra and remaining LOD edges** (LODs over joined tables' unrelated dimensions) — R5 in `docs/REVAMP_ROADMAP.md`.
 - **Per-column sort directions** — added via `sort` step `directions` param (e.g. `["asc","desc"]`).
 - **Grouped fill-down** — added via `partition_by` on fill steps (see above).

@@ -33,6 +33,10 @@ fixed dimensions (over the same filtered rows as the query, ignoring the
 view's other groupings) and broadcast to each grouped row. The fixed
 dimensions must be among the query's dimensions; the semantic engine
 implements it with a CTE joined back on those dimensions.
+``lod_include(month, avg(amount))`` computes at the view's grain *plus* the
+listed dimensions and folds back to the view grain with the matching
+aggregate, and ``lod_exclude(month, sum(amount))`` computes at the view's
+grain *minus* the listed dimensions and broadcasts the result.
 """
 
 from __future__ import annotations
@@ -53,6 +57,22 @@ _SUPPORTED_AGGREGATES = {
     "stddev": "STDDEV_SAMP",
     "stdev": "STDDEV_SAMP",
     "variance": "VAR_SAMP",
+}
+_LOD_KINDS = {
+    "lod_fixed": "fixed",
+    "lod_include": "include",
+    "lod_exclude": "exclude",
+}
+# How an INCLUDE LOD's inner aggregate folds back to the view grain. Only
+# aggregates that are meaningful over the finer-grain values are listed;
+# re-aggregating e.g. count_distinct would silently double-count.
+_REAGGREGATES = {
+    "sum": "SUM",
+    "count": "SUM",
+    "avg": "AVG",
+    "average": "AVG",
+    "min": "MIN",
+    "max": "MAX",
 }
 _TIME_INTELLIGENCE = {
     "running_total": "running_total",
@@ -112,18 +132,21 @@ class ResolvedColumn:
 
 @dataclass(frozen=True, slots=True)
 class LodRef:
-    """One ``lod_fixed(...)`` occurrence inside a compiled measure.
+    """One ``lod_*`` occurrence inside a compiled measure.
 
-    ``dimensions`` are resolved SQL expressions for the fixed dimensions and
-    ``aggregate_sql`` is the inner aggregate; the engine turns each distinct
-    ref into a CTE grouped by those dimensions and replaces the
-    ``"__ds_lod_<index>"`` placeholder in the measure SQL with the joined
-    value.
+    ``kind`` is ``"fixed"``, ``"include"`` or ``"exclude"`` and ``function``
+    is the inner aggregate name (INCLUDE uses it to fold back to the view
+    grain). ``dimensions`` are resolved SQL expressions for the listed
+    dimensions and ``aggregate_sql`` is the inner aggregate; the engine turns
+    each distinct ref into a CTE and replaces the ``"__ds_lod_<index>"``
+    placeholder in the measure SQL with the joined value.
     """
 
     dimensions: tuple[str, ...]
     tables: frozenset[str]
     aggregate_sql: str
+    kind: str = "fixed"
+    function: str = "sum"
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,7 +230,8 @@ class _Divide:
 
 
 @dataclass(frozen=True, slots=True)
-class _LodFixed:
+class _Lod:
+    kind: str
     dimensions: tuple[_Column, ...]
     inner: _Aggregate
 
@@ -220,7 +244,7 @@ _Node = (
     | _Unary
     | _Binary
     | _Divide
-    | _LodFixed
+    | _Lod
 )
 
 
@@ -344,8 +368,8 @@ class _Parser:
                 return self._time_intelligence()
             if name == "divide":
                 return self._divide()
-            if name == "lod_fixed":
-                return self._lod_fixed()
+            if name in _LOD_KINDS:
+                return self._lod(_LOD_KINDS[name])
         raise MeasureError(
             f"Expected a number, aggregate or '(' at position {token[2] + 1}, "
             f"found {token[1]!r}."
@@ -364,7 +388,8 @@ class _Parser:
         self.stream.expect_op(")")
         return _Divide(left, right, fallback)
 
-    def _lod_fixed(self) -> _LodFixed:
+    def _lod(self, kind: str) -> _Lod:
+        function = f"lod_{kind}"
         self.stream.expect_ident()
         self.stream.expect_op("(")
         dimensions: list[_Column] = []
@@ -373,8 +398,8 @@ class _Parser:
             token = self.stream.peek()
             if token is None or token[0] != "ident":
                 raise MeasureError(
-                    "lod_fixed expects dimension names then an aggregate, "
-                    "for example lod_fixed(region, sum(amount))."
+                    f"{function} expects dimension names then an aggregate, "
+                    f"for example {function}(region, sum(amount))."
                 )
             following_index = self.stream.index + 1
             following = (
@@ -395,16 +420,16 @@ class _Parser:
                 self.stream.pop()
                 continue
             raise MeasureError(
-                "lod_fixed expects dimension names separated by commas, "
+                f"{function} expects dimension names separated by commas, "
                 "then an aggregate."
             )
         if not dimensions:
             raise MeasureError(
-                "lod_fixed needs at least one fixed dimension, for example "
-                "lod_fixed(region, sum(amount))."
+                f"{function} needs at least one dimension, for example "
+                f"{function}(region, sum(amount))."
             )
         self.stream.expect_op(")")
-        return _LodFixed(tuple(dimensions), inner)
+        return _Lod(kind, tuple(dimensions), inner)
 
     def _time_intelligence(self) -> _TimeIntelligence:
         func = self.stream.expect_ident().lower()
@@ -522,8 +547,8 @@ class _Compiler:
             return _sql_literal(node.value), False
         if isinstance(node, _Aggregate):
             return self.aggregate(node)
-        if isinstance(node, _LodFixed):
-            return self.lod_fixed(node)
+        if isinstance(node, _Lod):
+            return self.lod(node)
         if isinstance(node, _TimeIntelligence):
             return self.time_intelligence(node)
         if isinstance(node, _Unary):
@@ -574,7 +599,7 @@ class _Compiler:
             sql = f"{sql} FILTER (WHERE {self.condition(node.condition)})"
         return sql, True
 
-    def lod_fixed(self, node: _LodFixed) -> tuple[str, bool]:
+    def lod(self, node: _Lod) -> tuple[str, bool]:
         dimension_sql: list[str] = []
         tables: set[str] = set()
         for dimension in node.dimensions:
@@ -582,9 +607,20 @@ class _Compiler:
             dimension_sql.append(column.sql)
             tables.add(column.table)
         aggregate_sql, numeric = self.aggregate(node.inner)
+        if node.kind == "include" and node.inner.func not in _REAGGREGATES:
+            raise MeasureError(
+                f"lod_include cannot fold {node.inner.func!r} back to the "
+                "view grain; use sum, avg, count, min or max."
+            )
         index = len(self.lods)
         self.lods.append(
-            LodRef(tuple(dimension_sql), frozenset(tables), aggregate_sql)
+            LodRef(
+                tuple(dimension_sql),
+                frozenset(tables),
+                aggregate_sql,
+                kind=node.kind,
+                function=node.inner.func,
+            )
         )
         return f'"__ds_lod_{index}"', numeric
 
@@ -653,6 +689,12 @@ class _Compiler:
         raise MeasureError("Unknown condition node.")
 
 
+def reaggregate_function(function: str) -> str | None:
+    """SQL aggregate that folds an INCLUDE LOD back to the view grain."""
+
+    return _REAGGREGATES.get(function)
+
+
 def compile_measure(
     expression: str,
     resolve: Callable[[str], ResolvedColumn],
@@ -702,7 +744,7 @@ def referenced_columns(expression: str) -> tuple[str, ...]:
                 names.append(node.inner.column.name)
             if node.inner.condition is not None:
                 visit_condition(node.inner.condition)
-        elif isinstance(node, _LodFixed):
+        elif isinstance(node, _Lod):
             for dimension in node.dimensions:
                 names.append(dimension.name)
             visit(node.inner)
@@ -738,5 +780,6 @@ __all__ = [
     "MeasureError",
     "ResolvedColumn",
     "compile_measure",
+    "reaggregate_function",
     "referenced_columns",
 ]
