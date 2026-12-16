@@ -16,9 +16,9 @@ from ..engine.duckdb_engine import DuckDBEngine
 from ..steps import DEFAULT_REGISTRY
 from ..steps.registry import StepContext
 
-# Steps that require a second dataset are not supported by the scratch app yet.
-_UNSUPPORTED_STEPS = {"join", "union"}
 FRIENDLY_NAMES = {
+    "join": "Join another table",
+    "union": "Stack tables (union)",
     "drop_missing": "Drop rows with gaps",
     "fill_missing": "Fill missing values",
     "deduplicate": "Remove duplicate rows",
@@ -74,8 +74,6 @@ def list_steps() -> list[dict[str, Any]]:
     """
     entries: list[dict[str, Any]] = []
     for definition in DEFAULT_REGISTRY.catalog():
-        if definition["name"] in _UNSUPPORTED_STEPS:
-            continue
         entries.append(
             {
                 "name": definition["name"],
@@ -96,6 +94,7 @@ def apply_step(
     df: pd.DataFrame,
     step_name: str,
     params: Mapping[str, Any],
+    datasets: Mapping[str, pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
     """Apply one step to a DataFrame and return the transformed DataFrame.
 
@@ -103,6 +102,8 @@ def apply_step(
         df: The DataFrame to transform.
         step_name: Name of the step (e.g. 'fill_missing').
         params: Resolved StepParam values.
+        datasets: Other tables the step may reference by name (join/union
+            read them from the step context, e.g. the desktop's other tabs).
 
     Returns:
         The transformed DataFrame.
@@ -110,7 +111,11 @@ def apply_step(
     engine = DuckDBEngine(database=":memory:")
     try:
         table = engine.from_pandas(df)
-        context = StepContext(engine, {})
+        extra = {
+            name: engine.from_pandas(frame, name=name)
+            for name, frame in (datasets or {}).items()
+        }
+        context = StepContext(engine, extra)
         result_table = DEFAULT_REGISTRY.apply(step_name, context, table, params)
         return result_table.to_pandas()
     finally:

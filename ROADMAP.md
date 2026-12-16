@@ -68,7 +68,7 @@ Note: These are already wired into the Analyze screen. Future releases can add p
 - Window: window (lag, lead, row_number, rank, dense_rank, cumsum, rolling)
 - Sample: sample, limit
 
-Not exposed (requires a second dataset in project mode): join, union.
+- Join: join, union (the second table is another open tab in the desktop app).
 
 ## Phase 0.5 — Reports (done)
 

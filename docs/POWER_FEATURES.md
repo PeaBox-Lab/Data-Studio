@@ -4,8 +4,8 @@ What the three reference tools teach about **data processing** (shaping data
 before analysis), and where each capability lives here. Kernel first: every
 item is a declarative, recorded step or a typed measure — the same numbers in
 the desktop app, web workspace, CLI and API. Registry now holds **47 steps**
-(45 in the desktop scratch app; join/union stay project-only) and **17
-analyses**.
+(all 47 in the desktop app; join/union use another open tab as the second
+table) and **20 analyses**.
 
 ## Excel / Power Query
 

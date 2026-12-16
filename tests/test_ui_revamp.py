@@ -334,6 +334,47 @@ def test_streamed_csv_save_writes_every_row(window, tmp_path, monkeypatch) -> No
     assert saved_rows == total
 
 
+def test_join_step_lists_other_open_tabs(window) -> None:
+    first = pd.DataFrame({"id": [1, 2], "amount": [10.0, 20.0]})
+    second = pd.DataFrame({"id": [1, 2], "label": ["a", "b"]})
+    window.load_frame(
+        first,
+        name="first.csv",
+        remember=False,
+        workbook={"First": first, "Second": second},
+        sheet="First",
+    )
+    assert _select_list_item(window, window.step_list, "join")
+    window._on_step_selected(window.step_list.currentItem())
+    combo = window._step_param_widgets["dataset"]
+    assert combo.isEnabled()
+    assert [combo.itemText(i) for i in range(combo.count())] == ["Second"]
+    assert window._collect_step_params()["dataset"] == "Second"
+
+
+def test_apply_step_joins_and_unions_other_tables() -> None:
+    from data_studio.ui.process import apply_step
+
+    left = pd.DataFrame({"id": [1, 2], "amount": [10.0, 20.0]})
+    right = pd.DataFrame({"id": [1, 2], "label": ["a", "b"]})
+    joined = apply_step(
+        left,
+        "join",
+        {"dataset": "other", "how": "left", "left_on": "id", "right_on": "id"},
+        {"other": right},
+    )
+    assert list(joined.columns) == ["id", "amount", "label"]
+    assert joined["label"].tolist() == ["a", "b"]
+
+    stacked = apply_step(
+        left,
+        "union",
+        {"datasets": "other", "all": True},
+        {"other": pd.DataFrame({"id": [3], "amount": [30.0]})},
+    )
+    assert len(stacked) == 3
+
+
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:
     frame = pd.DataFrame(
         {

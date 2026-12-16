@@ -3,9 +3,9 @@
 Built from a three-agent audit (desktop UI, web workspace, personas/use-cases).
 Retention rule: **no capability is deleted.** Simplification = fewer top-level
 places, progressive disclosure, one consistent vocabulary, and cross-surface
-handoffs instead of dead ends. Every catalogue item (17 analyses, 32 registry
-steps — 30 in the desktop, join/union being project-only with an in-app
-handoff note) keeps a generated form on every surface that claims it.
+handoffs instead of dead ends. Every catalogue item (20 analyses, 47 registry
+steps, all reachable from the desktop) keeps a generated form on every surface
+that claims it.
 
 ## Personas (who we are designing for)
 
@@ -32,7 +32,7 @@ Experiments become Analyze tabs, Saved+Export+Publish become Library tabs.
 | R1 | Desktop revamp: 5-page IA, global header, Prepare = Quick clean + All steps, Insights = Analyses + Charts, master–detail + scrolling (fixes clipped pages), searchable/grouped catalogues, cell-edit undo integrity, accessibility basics (buddies, names, shortcuts), submit-only-touched params, quick-profile shows all tables/charts | **Done** (screenshots: `docs/screenshots/after-desktop-*.png`, tests: `tests/test_ui_revamp.py`) |
 | R1w | Web Phase-1 safe restyle: dark-format selector fix, nav grouping labels, aria fixes (step arrows, slicer chips, table scope/caption, chart role), toast dismiss + reduced motion, token-aware downloads (real bug: raw `fetch` bypassed the API token) | **Done** (screenshots: `docs/screenshots/web-*.png`) |
 | R2 | Web IA regroup 9→6, results-tabs everywhere, dashboard Filters drawer, full-page dashboard builder with dirty guard, replace `prompt()/confirm()`, hash routing + focus management, per-panel busy states, preview-limit disclosure | In progress: desktop results tabs done; CLI `analyze-many` + API workbook export done (R3 items pulled forward); **web regroup done** (Analyze tabs: Analyses/Pivot/Experiments; Library tabs: Saved/Export). **Done**: hash routing + heading focus, preview-limit selector/disclosure, `pivot_multi` step, all `prompt()/confirm()` replaced with dialogs, builder dirty-guard, dashboard Filters & views collapsible region, and the full-page builder (near-full-window dialog with Tiles/Slicers/Parameters tabs and collapsible per-row details) |
-| R3 | Parity closure: desktop↔project bridge or explicit handoffs (join/union, saved analyses, dashboards), CLI `analyze-many`/`formula-check`, API workbook export, surface publish/script/plugins in web Library | In progress: `analyze-many`, API workbook export, web Publish & scripts tab, CLI `formula-check`, CLI `pivot`/`chart`/`formats` (exploratory pivot, kernel SVG, conditional formatting — the last API-only surfaces), and desktop↔project bridge (load/save datasets via Start/Share) done. Remaining: pipeline editing from desktop (join/union stay project-side with handoff note) |
+| R3 | Parity closure: desktop↔project bridge or explicit handoffs (join/union, saved analyses, dashboards), CLI `analyze-many`/`formula-check`, API workbook export, surface publish/script/plugins in web Library | **Done**: `analyze-many`, API workbook export, web Publish & scripts tab, CLI `formula-check`, CLI `pivot`/`chart`/`formats` (exploratory pivot, kernel SVG, conditional formatting — the last API-only surfaces), desktop↔project bridge (load/save datasets via Start/Share), and desktop join/union (the second table is another open tab, with the registry-generated parameter form) |
 | R4 | Productise: single SemVer, locked deps, CI (pytest+ruff+mypy+offscreen Qt tests), installers | In progress: **mypy gate clean** (191 → 0, now including the Qt desktop shell: scoped Qt enums, typed model/delegate overrides and settings helpers, no UI override left); **CI workflow added** (`.github/workflows/ci.yml`: windows, py3.11/3.12, ruff+mypy+pytest offscreen). **Lockfile added** (`requirements.lock`, CI installs it). Remaining: installers |
 | R5 | Depth (only after R1–R4 hold): worker threads/streaming grid for >250k rows in desktop, survey/survival/mixed models, background job queue | In progress: desktop worker threads done (analyses/steps/quick profile off the UI thread, cancellable); **preview-capped grid and streamed CSV open** (lazy DuckDB scan, full-table analyses, materialise-on-edit) done; **Kaplan-Meier survival analysis** (`kaplan_meier`, 18th built-in: product-limit curves, Greenwood log-log bands, median/RMST, grouped log-rank) done. API background analysis jobs (`POST /analyses/jobs` + poll/cancel, worker pool opening its own Project per job) done. **Survey-weighted estimates** (`survey_estimates`, 19th built-in: Taylor-linearized stratified SEs for weighted mean/total) done. **Linear mixed model** (`linear_mixed_model`, 20th built-in: random-intercept REML with variance components/ICC/EBLUPs, verified against balanced-ANOVA values and an independent dense-GLS computation) done |
 
@@ -42,8 +42,8 @@ Experiments become Analyze tabs, Saved+Export+Publish become Library tabs.
   tabs → quick clean (no-op safe) → quick profile → chart → save Excel with
   all tabs; Ctrl+Z undoes a cell edit.
 - No catalogue item disappears: parity test enumerates analyses/steps and the
-  desktop lists still show 17 analyses / 44 steps (join/union remain
-  project-only with an explanatory handoff note).
+  desktop lists show 20 analyses / 47 steps, including join/union (the second
+  table is another open tab).
 - `pytest` + ruff + mypy green; screenshots saved under `docs/screenshots/`
   (before/after per page) and reviewed.
 - Web: all existing API flows unchanged (ids/payloads untouched in R1w);

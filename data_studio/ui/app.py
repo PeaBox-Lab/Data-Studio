@@ -1358,8 +1358,8 @@ class MainWindow(QMainWindow):
         self._populate_step_list()
         left_layout.addWidget(self.step_list, 1)
         join_note = QLabel(
-            "Join / Union need two datasets: use a project in the web workspace "
-            "or CLI (data-studio add-step … join)."
+            "Join / Union use another open tab as the second table: open that "
+            "file first, then pick it in the step options."
         )
         join_note.setObjectName("pageHint")
         join_note.setWordWrap(True)
@@ -1477,6 +1477,8 @@ class MainWindow(QMainWindow):
             if isinstance(widget, QCheckBox):
                 result[pname] = bool(widget.isChecked())
             elif isinstance(widget, QComboBox):
+                if not widget.isEnabled():
+                    continue
                 text = widget.currentText()
                 result[pname] = text if text.strip() else None
             elif isinstance(widget, QLineEdit):
@@ -1536,6 +1538,13 @@ class MainWindow(QMainWindow):
                     return
 
         friendly = str((entry or {}).get("friendly_name") or step_name)
+        datasets: dict[str, pd.DataFrame] | None = None
+        if step_name in {"join", "union"}:
+            datasets = {
+                name: frame
+                for name, frame in self._workbook.items()
+                if name != self._current_sheet
+            }
 
         def done(updated: pd.DataFrame) -> None:
             self.apply_step_btn.setEnabled(True)
@@ -1554,6 +1563,7 @@ class MainWindow(QMainWindow):
             df,
             step_name,
             params,
+            datasets,
             on_success=done,
             on_failure=failed,
             on_cancelled=lambda: self.apply_step_btn.setEnabled(True),
@@ -1844,6 +1854,17 @@ class MainWindow(QMainWindow):
                     w.setCurrentText(str(default))
                 elif choices:
                     w.setCurrentIndex(0)
+            elif kind == "dataset":
+                w = QComboBox()
+                others = [
+                    name for name in self._workbook if name != self._current_sheet
+                ]
+                if others:
+                    w.addItems(others)
+                else:
+                    w.addItem("(open another table first)")
+                    w.setEnabled(False)
+                w.setToolTip(description or "Table to combine with the current one")
             elif kind == "columns":
                 w = QLineEdit()
                 w.setPlaceholderText("Comma-separated column names (e.g. 'col1,col2')")
