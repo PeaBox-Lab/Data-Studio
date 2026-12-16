@@ -78,6 +78,7 @@ def test_five_page_navigation_and_aliases(window) -> None:
         ("process", 2),
         ("analyze", 3),
         ("charts", 3),
+        ("dashboards", 3),
     ]:
         window.show_page(key)
         assert window.pages.currentIndex() == expected
@@ -404,6 +405,94 @@ def test_apply_join_step_end_to_end(window, app: QApplication) -> None:
 
     window.undo()
     assert "label" not in window.current_frame().columns
+
+
+def test_dashboard_panel_renders_slicers_and_parameters(tmp_path, app: QApplication) -> None:
+    from PySide6.QtWidgets import QListWidget
+
+    from data_studio.dashboard import (
+        Dashboard,
+        DashboardParameter,
+        DashboardSlicer,
+        DashboardStore,
+        DashboardTile,
+    )
+    from data_studio.io.sniff import CsvOptions
+    from data_studio.project.store import Project
+    from data_studio.semantic import SemanticModel, SemanticModelStore
+    from data_studio.ui.dashboards import DashboardPanel
+
+    project = Project.create(tmp_path / "DesktopDash", "Desktop dashboards")
+    source = tmp_path / "sales.csv"
+    source.write_text(
+        "region,amount\nNorth,10\nSouth,20\nNorth,15\n", encoding="utf-8"
+    )
+    project.add_dataset(
+        source, dataset_id="sales", csv_options=CsvOptions(header=True)
+    )
+    model = SemanticModel.derive(
+        {"sales": project.dataset_schema("sales")}, name="Sales"
+    )
+    SemanticModelStore(project).save(model)
+    DashboardStore(project).save(
+        Dashboard(
+            id="sales-dashboard",
+            title="Sales dashboard",
+            tiles=(
+                DashboardTile(
+                    "total", "Total revenue", kind="kpi", measures=("total_amount",)
+                ),
+                DashboardTile(
+                    "detail",
+                    "Region detail",
+                    kind="table",
+                    dimensions=("region",),
+                    measures=("total_amount",),
+                ),
+            ),
+            slicers=(DashboardSlicer("region", "region"),),
+            parameters=(
+                DashboardParameter(
+                    "min_amount",
+                    "number",
+                    title="Minimum amount",
+                    default=5.0,
+                    minimum=0.0,
+                    maximum=100.0,
+                ),
+            ),
+        ),
+        model=model,
+        overwrite=True,
+    )
+    folder = project.root
+    project.close()
+
+    panel = DashboardPanel()
+    panel.open_folder(folder)
+
+    assert panel.dashboard_combo.count() == 1
+    assert panel.last_view is not None
+    assert [tile.tile.id for tile in panel.last_view.tiles] == ["total", "detail"]
+    assert all(tile.result is not None for tile in panel.last_view.tiles)
+
+    slicer = panel.slicer_widgets["region"]
+    assert isinstance(slicer, QListWidget)
+    for index in range(slicer.count()):
+        item = slicer.item(index)
+        item.setSelected(item.text() == "North")
+
+    kind, parameter = panel.parameter_widgets["min_amount"]
+    assert kind == "number"
+    parameter.setValue(42.0)
+
+    panel.refresh()
+
+    assert panel.last_view is not None
+    assert [(item.field, tuple(item.value)) for item in panel.last_view.filters] == [
+        ("region", ("North",))
+    ]
+    assert panel.last_view.parameters == {"min_amount": 42.0}
 
 
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:

@@ -78,6 +78,7 @@ from ..reporting import write_html_report
 from ..version import __version__ as APP_VERSION
 from . import core
 from .analyses import list_analyses, run_analysis, run_quick_profile
+from .dashboards import DashboardPanel
 from .params import inspect_columns, suggest_params
 from .process import apply_step, list_steps, parse_aggregations, parse_mapping
 
@@ -625,13 +626,31 @@ class MainWindow(QMainWindow):
         return tabs
 
     def _insights_page(self) -> QWidget:
-        """Analyses and the chart builder, one destination."""
+        """Analyses, the chart builder and project dashboards, one destination."""
         tabs = QTabWidget()
         tabs.setAccessibleName("Insights")
         tabs.addTab(self._analyze_page(), "Analyses")
         tabs.addTab(self._charts_page(), "Charts")
+        tabs.addTab(self._dashboards_page(), "Dashboards")
         self.insights_tabs = tabs
         return tabs
+
+    def _dashboards_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.addLayout(
+            heading(
+                "Dashboards",
+                "View a project's dashboards here: pick the project folder, "
+                "choose a dashboard, change its filters and refresh.",
+            )
+        )
+        self.dashboard_panel = DashboardPanel(
+            page, run_in_background=self.run_in_background
+        )
+        layout.addWidget(self.dashboard_panel, 1)
+        return page
 
     def show_page(self, key: str) -> None:
         aliases = {
@@ -656,6 +675,10 @@ class MainWindow(QMainWindow):
             key = "insights"
             if hasattr(self, "insights_tabs"):
                 self.insights_tabs.setCurrentIndex(1)
+        elif key == "dashboards":
+            key = "insights"
+            if hasattr(self, "insights_tabs"):
+                self.insights_tabs.setCurrentIndex(2)
         order = ["home", "table", "prepare", "insights", "export"]
         self.pages.setCurrentIndex(order.index(key))
         for name, button in self.nav_buttons.items():
@@ -978,7 +1001,8 @@ class MainWindow(QMainWindow):
         self.open_project_btn = QPushButton("Open dataset from a project…")
         self.open_project_btn.setToolTip(
             "Load a dataset from a Data Studio project folder (created by the "
-            "web workspace or CLI). Pipelines and dashboards stay in the project."
+            "web workspace or CLI). Pipelines stay in the project; dashboards "
+            "are on Insights → Dashboards."
         )
         self.open_project_btn.clicked.connect(self._open_from_project)
         layout.addWidget(self.open_project_btn)
