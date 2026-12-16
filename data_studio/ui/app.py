@@ -111,6 +111,16 @@ QStatusBar { background: #ffffff; border-top: 1px solid #e2e8f0; color: #334155;
 """
 
 
+PREVIEW_ROW_LIMIT = 50_000
+"""Rows the grid will display at once.
+
+The full frame stays loaded (analyses, sorting, filtering and saving all see
+every row); only the *view* is capped so multi-million-row files scroll
+smoothly instead of building a giant index list. The Data page discloses the
+preview whenever it applies.
+"""
+
+
 class DataFrameModel(QAbstractTableModel):
     """Editable table model - missing values are highlighted amber.
 
@@ -125,8 +135,29 @@ class DataFrameModel(QAbstractTableModel):
     def __init__(self) -> None:
         super().__init__()
         self._df = pd.DataFrame()
-        self._visible = []
+        self._visible: list[int] = []
+        self._displayed: list[int] = []
+        self._numeric_columns: list[bool] = []
         self.validation_lists: dict[str, list[str]] = {}
+
+    @property
+    def total_rows(self) -> int:
+        return len(self._df)
+
+    @property
+    def visible_rows(self) -> int:
+        """Rows matching the current filter (before the preview cap)."""
+
+        return len(self._visible)
+
+    @property
+    def is_truncated(self) -> bool:
+        """Whether the preview cap hides some visible rows."""
+
+        return len(self._visible) > PREVIEW_ROW_LIMIT
+
+    def _sync_displayed(self) -> None:
+        self._displayed = self._visible[:PREVIEW_ROW_LIMIT]
 
     def column_names(self) -> list[str]:
         return list(self._df.columns)
@@ -144,6 +175,10 @@ class DataFrameModel(QAbstractTableModel):
         self.beginResetModel()
         self._df = df.reset_index(drop=True).copy()
         self._visible = list(range(len(self._df)))
+        self._numeric_columns = [
+            bool(pd.api.types.is_numeric_dtype(dtype)) for dtype in self._df.dtypes
+        ]
+        self._sync_displayed()
         self.endResetModel()
 
     def frame(self) -> pd.DataFrame:
@@ -169,10 +204,11 @@ class DataFrameModel(QAbstractTableModel):
                     needle, regex=False, case=False, na=False
                 )
             self._visible = [i for i, keep in enumerate(mask.to_numpy()) if keep]
+        self._sync_displayed()
         self.endResetModel()
 
     def rowCount(self, parent=None) -> int:
-        return len(self._visible)
+        return len(self._displayed)
 
     def columnCount(self, parent=None) -> int:
         return len(self._df.columns)
@@ -180,7 +216,7 @@ class DataFrameModel(QAbstractTableModel):
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
-        row = self._visible[index.row()]
+        row = self._displayed[index.row()]
         value = self._df.iat[row, index.column()]
         if role in (Qt.DisplayRole, Qt.EditRole):
             return "" if pd.isna(value) else str(value)
@@ -190,7 +226,8 @@ class DataFrameModel(QAbstractTableModel):
             return QColor("#a16207")
         if role == Qt.AccessibleTextRole and pd.isna(value):
             return "missing"
-        is_num = pd.api.types.is_numeric_dtype(self._df.iloc[:, index.column()])
+        column = index.column()
+        is_num = column < len(self._numeric_columns) and self._numeric_columns[column]
         if role == Qt.TextAlignmentRole and is_num:
             return Qt.AlignRight | Qt.AlignVCenter
         return None
@@ -198,7 +235,7 @@ class DataFrameModel(QAbstractTableModel):
     def setData(self, index, value, role=Qt.EditRole):
         if role != Qt.EditRole or not index.isValid():
             return False
-        row = self._visible[index.row()]
+        row = self._displayed[index.row()]
         column = self._df.columns[index.column()]
         allowed = self.validation_lists.get(column)
         text = str(value).strip()
@@ -759,10 +796,17 @@ class MainWindow(QMainWindow):
     def _refresh_counts(self) -> None:
         df = self.model.peek_frame()
         summary = core.quality_summary(df)
-        self.table_stats.setText(
+        stats_text = (
             f"{summary['rows']:,} rows  ·  {summary['columns']} columns  ·  "
             f"{summary['missing']} missing  ·  {summary['duplicates']} duplicates"
         )
+        if self.model.is_truncated:
+            stats_text += (
+                f"  ·  Preview: showing first {PREVIEW_ROW_LIMIT:,} of "
+                f"{self.model.visible_rows:,} visible rows "
+                f"({self.model.total_rows:,} total; analyses use the full table)"
+            )
+        self.table_stats.setText(stats_text)
         self.export_stats.setText(
             f"{summary['rows']:,} rows · {summary['columns']} columns · "
             f"{summary['completeness']}% complete"
@@ -1067,10 +1111,14 @@ class MainWindow(QMainWindow):
 
     def _on_search_text(self, text: str) -> None:
         self.model.set_filter(text)
-        total = len(self.model.peek_frame())
-        shown = self.model.rowCount()
+        self._refresh_counts()
+        total = self.model.total_rows
+        shown = self.model.visible_rows
         if text.strip():
-            self.search_count.setText(f"{shown:,} of {total:,} rows")
+            label = f"{shown:,} of {total:,} rows"
+            if self.model.is_truncated:
+                label += f" (previewing first {PREVIEW_ROW_LIMIT:,})"
+            self.search_count.setText(label)
         else:
             self.search_count.setText("")
 

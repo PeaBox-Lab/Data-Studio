@@ -235,6 +235,35 @@ def test_run_quick_profile_should_cancel_unit() -> None:
     assert "ok" not in statuses
 
 
+def test_large_frame_preview_cap_and_edit_mapping(window) -> None:
+    """Huge frames display a capped preview; edits still map to true rows."""
+    from data_studio.ui.app import PREVIEW_ROW_LIMIT
+
+    total = PREVIEW_ROW_LIMIT + 1000
+    frame = pd.DataFrame({"n": range(total), "label": ["x"] * total})
+    window.load_frame(frame, name="big.csv")
+    model = window.model
+    assert model.rowCount() == PREVIEW_ROW_LIMIT
+    assert model.is_truncated
+    assert model.total_rows == total
+    assert model.visible_rows == total
+    assert "Preview" in window.table_stats.text()
+    assert "analyses use the full table" in window.table_stats.text()
+
+    index = model.index(5, 0)
+    assert model.data(index) == "5"
+    assert model.setData(index, "999")
+    assert model.frame().iat[5, 0] == 999
+    # The full frame is untouched in length for analyses/saving.
+    assert len(window.current_frame()) == total
+
+    # Filtering below the cap lifts truncation and shows every match.
+    model.set_filter("999")
+    assert not model.is_truncated
+    assert model.rowCount() == model.visible_rows
+    assert model.visible_rows < PREVIEW_ROW_LIMIT
+
+
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:
     frame = pd.DataFrame(
         {
