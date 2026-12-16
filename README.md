@@ -17,10 +17,14 @@ and a built-in help guide. The full revamp plan is in
 Build a standalone desktop executable (no Python needed on the target machine):
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install pyinstaller
-.\.venv\Scripts\python.exe -m PyInstaller scripts\desktop.spec --noconfirm
-.\dist\DataStudio\DataStudio.exe
+powershell -ExecutionPolicy Bypass -File scripts\package_desktop.ps1
+# -> dist\DataStudio\DataStudio.exe
+# -> dist\DataStudio-<version>-windows-x64.zip (portable copy)
 ```
+
+Or run the steps by hand: `pip install pyinstaller`, then
+`python -m PyInstaller scripts\desktop.spec --noconfirm` and start
+`dist\DataStudio\DataStudio.exe`.
 
 See [`USER_GUIDE.md`](USER_GUIDE.md) for the two-minute tour.
 
