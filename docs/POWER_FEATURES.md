@@ -3,9 +3,9 @@
 What the three reference tools teach about **data processing** (shaping data
 before analysis), and where each capability lives here. Kernel first: every
 item is a declarative, recorded step or a typed measure — the same numbers in
-the desktop app, web workspace, CLI and API. Registry now holds **47 steps**
-(all 47 in the desktop app; join/union use another open tab as the second
-table) and **20 analyses**.
+the desktop app, web workspace, CLI and API. Registry now holds **49 steps**
+(all 49 in the desktop app; join/union/intersect/except use another open tab as
+the second table) and **20 analyses**.
 
 ## Excel / Power Query
 
@@ -34,7 +34,7 @@ table) and **20 analyses**.
 | Power BI capability | Data Studio equivalent |
 |---|---|
 | Applied Steps pipeline, refreshable | Folder project: immutable source → Parquet snapshot → ordered `pipeline.json` steps with fingerprints, cache and step-level undo; `script` export freezes it as Python/R |
-| Merge/Append queries | `join` / `union` steps; append-files import (above) |
+| Merge/Append queries | `join` / `union` / `intersect` / `except` steps; append-files import (above) |
 | Measures vs calculated columns | Row-level: `derive` (stored when exported). Query-time: **semantic measures** in `models/semantic.json`, evaluated under slicer filters |
 | CALCULATE with filter override (`where`) | Measure DSL `sum(amount) where region = 'North'` compiles to `SUM(...) FILTER (WHERE ...)` |
 | ALL / percent of total (ignore slicers) | `pct_of_total(sum(amount))` measure (share of grouped total) |

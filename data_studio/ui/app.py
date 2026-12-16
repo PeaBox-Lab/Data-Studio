@@ -1358,8 +1358,8 @@ class MainWindow(QMainWindow):
         self._populate_step_list()
         left_layout.addWidget(self.step_list, 1)
         join_note = QLabel(
-            "Join / Union use another open tab as the second table: open that "
-            "file first, then pick it in the step options."
+            "Join / Union / Intersect / Except use another open tab as the "
+            "second table: open that file first, then pick it in the options."
         )
         join_note.setObjectName("pageHint")
         join_note.setWordWrap(True)

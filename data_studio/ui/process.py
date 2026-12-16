@@ -19,6 +19,8 @@ from ..steps.registry import StepContext
 FRIENDLY_NAMES = {
     "join": "Join another table",
     "union": "Stack tables (union)",
+    "intersect": "Keep rows in both tables",
+    "except": "Remove rows found in another table",
     "drop_missing": "Drop rows with gaps",
     "fill_missing": "Fill missing values",
     "deduplicate": "Remove duplicate rows",

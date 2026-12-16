@@ -3,7 +3,7 @@
 Built from a three-agent audit (desktop UI, web workspace, personas/use-cases).
 Retention rule: **no capability is deleted.** Simplification = fewer top-level
 places, progressive disclosure, one consistent vocabulary, and cross-surface
-handoffs instead of dead ends. Every catalogue item (20 analyses, 47 registry
+handoffs instead of dead ends. Every catalogue item (20 analyses, 49 registry
 steps, all reachable from the desktop) keeps a generated form on every surface
 that claims it.
 
@@ -42,7 +42,7 @@ Experiments become Analyze tabs, Saved+Export+Publish become Library tabs.
   tabs → quick clean (no-op safe) → quick profile → chart → save Excel with
   all tabs; Ctrl+Z undoes a cell edit.
 - No catalogue item disappears: parity test enumerates analyses/steps and the
-  desktop lists show 20 analyses / 47 steps, including join/union (the second
+  desktop lists show 20 analyses / 49 steps, including join/union (the second
   table is another open tab).
 - `pytest` + ruff + mypy green; screenshots saved under `docs/screenshots/`
   (before/after per page) and reviewed.

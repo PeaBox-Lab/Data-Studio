@@ -127,6 +127,48 @@ def _union(
     return as_table(context, sql, table, base_schema=table.schema, sources=sources)
 
 
+def _set_operation(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+    operator: str,
+) -> DuckDBTable:
+    """Rows of the current table that also appear (INTERSECT) or do not
+    appear (EXCEPT) in another dataset, matched on the full row."""
+
+    other = context.dataset(params["dataset"])
+    columns = table.schema.names
+    if set(other.schema.names) != set(columns):
+        raise StepError(
+            f"{operator} column mismatch with dataset {other.name!r}: "
+            f"{other.schema.names!r} versus {columns!r}."
+        )
+    select = ", ".join(q(column) for column in columns)
+    keyword = f"{operator} ALL" if params.get("all") else operator
+    sql = (
+        f"SELECT {select} FROM {wrap(table)} AS _l "
+        f"{keyword} SELECT {select} FROM {wrap(other)} AS _r"
+    )
+    sources = tuple(dict.fromkeys((*table.sources, *other.sources)))
+    return as_table(context, sql, table, base_schema=table.schema, sources=sources)
+
+
+def _intersect(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    return _set_operation(context, table, params, "INTERSECT")
+
+
+def _except(
+    context: StepContext,
+    table: DuckDBTable,
+    params: Mapping[str, Any],
+) -> DuckDBTable:
+    return _set_operation(context, table, params, "EXCEPT")
+
+
 STEPS = (
     StepDefinition(
         name="join",
@@ -183,6 +225,46 @@ STEPS = (
             ),
         ),
         compile=_union,
+    ),
+    StepDefinition(
+        name="intersect",
+        title="Keep rows in both datasets",
+        category="join",
+        description=(
+            "Keep rows that appear in the current table and another dataset "
+            "(matched on every column)."
+        ),
+        params=(
+            StepParam("dataset", "dataset", description="Dataset to intersect with."),
+            StepParam(
+                "all",
+                "boolean",
+                required=False,
+                default=False,
+                description="Keep duplicates (INTERSECT ALL) instead of distinct rows.",
+            ),
+        ),
+        compile=_intersect,
+    ),
+    StepDefinition(
+        name="except",
+        title="Remove rows found in another dataset",
+        category="join",
+        description=(
+            "Keep rows of the current table that do not appear in another "
+            "dataset (matched on every column)."
+        ),
+        params=(
+            StepParam("dataset", "dataset", description="Dataset whose rows to remove."),
+            StepParam(
+                "all",
+                "boolean",
+                required=False,
+                default=False,
+                description="Remove duplicates row by row (EXCEPT ALL) instead of distinct rows.",
+            ),
+        ),
+        compile=_except,
     ),
 )
 

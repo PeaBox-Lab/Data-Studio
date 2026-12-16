@@ -80,6 +80,8 @@ def test_registry_exposes_the_phase_one_operations() -> None:
         "date_extract",
         "join",
         "union",
+        "intersect",
+        "except",
         "group_aggregate",
         "pivot",
         "unpivot",
@@ -565,6 +567,35 @@ def test_union_rejects_column_mismatch(engine: DuckDBEngine) -> None:
     context = StepContext(engine, datasets={"other": right})
     with pytest.raises(StepError, match="mismatch"):
         apply(context, left, "union", {"datasets": ["other"]})
+
+
+def test_intersect_and_except(engine: DuckDBEngine) -> None:
+    left = engine.from_records([{"id": 1}, {"id": 2}, {"id": 2}, {"id": 3}])
+    right = engine.from_records([{"id": 2}, {"id": 3}, {"id": 4}], name="other")
+    context = StepContext(engine, datasets={"other": right})
+
+    common = apply(context, left, "intersect", {"dataset": "other"})
+    assert sorted(row["id"] for row in common.collect().to_records()) == [2, 3]
+
+    remaining = apply(context, left, "except", {"dataset": "other"})
+    assert sorted(row["id"] for row in remaining.collect().to_records()) == [1]
+
+    # ALL keeps multiplicity: two 2s on the left, one on the right.
+    common_all = apply(context, left, "intersect", {"dataset": "other", "all": True})
+    assert sorted(row["id"] for row in common_all.collect().to_records()) == [2, 3]
+
+    remaining_all = apply(context, left, "except", {"dataset": "other", "all": True})
+    assert sorted(row["id"] for row in remaining_all.collect().to_records()) == [1, 2]
+
+
+def test_set_operation_rejects_column_mismatch(engine: DuckDBEngine) -> None:
+    left = engine.from_records([{"id": 1}])
+    right = engine.from_records([{"other": 2}], name="other")
+    context = StepContext(engine, datasets={"other": right})
+    with pytest.raises(StepError, match="mismatch"):
+        apply(context, left, "intersect", {"dataset": "other"})
+    with pytest.raises(StepError, match="mismatch"):
+        apply(context, left, "except", {"dataset": "other"})
 
 
 def test_pivot_and_unpivot(context: StepContext, engine: DuckDBEngine) -> None:
