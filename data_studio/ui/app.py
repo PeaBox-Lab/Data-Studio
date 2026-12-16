@@ -14,16 +14,28 @@ from typing import Any, ClassVar
 
 import pandas as pd
 from PySide6.QtCore import (
+    QAbstractItemModel,
     QAbstractTableModel,
     QByteArray,
+    QModelIndex,
     QObject,
+    QPersistentModelIndex,
     QRunnable,
     QSettings,
     Qt,
     QThreadPool,
     Signal,
 )
-from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QImage,
+    QKeyEvent,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -51,6 +63,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -208,33 +221,46 @@ class DataFrameModel(QAbstractTableModel):
         self._sync_displayed()
         self.endResetModel()
 
-    def rowCount(self, parent=None) -> int:
+    def rowCount(
+        self, parent: QModelIndex | QPersistentModelIndex | None = None
+    ) -> int:
         return len(self._displayed)
 
-    def columnCount(self, parent=None) -> int:
+    def columnCount(
+        self, parent: QModelIndex | QPersistentModelIndex | None = None
+    ) -> int:
         return len(self._df.columns)
 
-    def data(self, index, role=Qt.DisplayRole):
+    def data(
+        self,
+        index: QModelIndex | QPersistentModelIndex,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> Any:
         if not index.isValid():
             return None
         row = self._displayed[index.row()]
         value = self._df.iat[row, index.column()]
-        if role in (Qt.DisplayRole, Qt.EditRole):
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             return "" if pd.isna(value) else str(value)
-        if role == Qt.BackgroundRole and pd.isna(value):
+        if role == Qt.ItemDataRole.BackgroundRole and pd.isna(value):
             return QColor("#fff4d6")
-        if role == Qt.ForegroundRole and pd.isna(value):
+        if role == Qt.ItemDataRole.ForegroundRole and pd.isna(value):
             return QColor("#a16207")
-        if role == Qt.AccessibleTextRole and pd.isna(value):
+        if role == Qt.ItemDataRole.AccessibleTextRole and pd.isna(value):
             return "missing"
         column = index.column()
         is_num = column < len(self._numeric_columns) and self._numeric_columns[column]
-        if role == Qt.TextAlignmentRole and is_num:
-            return Qt.AlignRight | Qt.AlignVCenter
+        if role == Qt.ItemDataRole.TextAlignmentRole and is_num:
+            return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         return None
 
-    def setData(self, index, value, role=Qt.EditRole):
-        if role != Qt.EditRole or not index.isValid():
+    def setData(
+        self,
+        index: QModelIndex | QPersistentModelIndex,
+        value: Any,
+        role: int = Qt.ItemDataRole.EditRole,
+    ) -> bool:
+        if role != Qt.ItemDataRole.EditRole or not index.isValid():
             return False
         row = self._displayed[index.row()]
         column = self._df.columns[index.column()]
@@ -259,13 +285,20 @@ class DataFrameModel(QAbstractTableModel):
             self.rejected.emit(f"'{text}' is not a number for {column}; leave blank for missing.")
             return False
 
-    def flags(self, index):
-        return super().flags(index) | Qt.ItemIsEditable
+    def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
+        return super().flags(index) | Qt.ItemFlag.ItemIsEditable
 
-    def headerData(self, section, orientation, role=Qt.DisplayRole):
-        if role != Qt.DisplayRole:
+    def headerData(
+        self,
+        section: int,
+        orientation: Qt.Orientation,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> Any:
+        if role != Qt.ItemDataRole.DisplayRole:
             return None
-        return str(self._df.columns[section]) if orientation == Qt.Horizontal else str(section + 1)
+        if orientation == Qt.Orientation.Horizontal:
+            return str(self._df.columns[section])
+        return str(section + 1)
 
 
 def heading(title: str, hint: str) -> QVBoxLayout:
@@ -283,11 +316,16 @@ def heading(title: str, hint: str) -> QVBoxLayout:
 class ValidationDelegate(QStyledItemDelegate):
     """Dropdown editor for columns with a validation list."""
 
-    def __init__(self, model: DataFrameModel, parent=None) -> None:
+    def __init__(self, model: DataFrameModel, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._model = model
 
-    def createEditor(self, parent, option, index):
+    def createEditor(
+        self,
+        parent: QWidget,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> QWidget:
         column = self._model.column_names()[index.column()]
         values = self._model.validation_for(column)
         if values:
@@ -296,19 +334,26 @@ class ValidationDelegate(QStyledItemDelegate):
             return editor
         return super().createEditor(parent, option, index)
 
-    def setEditorData(self, editor, index):
+    def setEditorData(
+        self, editor: QWidget, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
         column = self._model.column_names()[index.column()]
         values = self._model.validation_for(column)
         if values and isinstance(editor, QComboBox):
-            text = str(index.data(Qt.EditRole) or "")
-            position = editor.findText(text, Qt.MatchFixedString)
+            text = str(index.data(Qt.ItemDataRole.EditRole) or "")
+            position = editor.findText(text, Qt.MatchFlag.MatchFixedString)
             editor.setCurrentIndex(position if position >= 0 else 0)
             return
         super().setEditorData(editor, index)
 
-    def setModelData(self, editor, model, index):
+    def setModelData(
+        self,
+        editor: QWidget,
+        model: QAbstractItemModel,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
         if isinstance(editor, QComboBox):
-            model.setData(index, editor.currentText(), Qt.EditRole)
+            model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
             return
         super().setModelData(editor, model, index)
 
@@ -380,9 +425,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready - try the buttons on the left, starting with Start.")
 
     def _install_shortcuts(self) -> None:
-        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_file)
-        QShortcut(QKeySequence("Ctrl+S"), self, activated=lambda: self.save_file())
-        QShortcut(QKeySequence("Ctrl+Z"), self, activated=self.undo)
+        QShortcut(QKeySequence("Ctrl+O"), self, self.open_file)
+        QShortcut(QKeySequence("Ctrl+S"), self, lambda: self.save_file())
+        QShortcut(QKeySequence("Ctrl+Z"), self, self.undo)
         find = QShortcut(QKeySequence("Ctrl+F"), self)
         find.activated.connect(self._focus_search)
 
@@ -452,7 +497,7 @@ class MainWindow(QMainWindow):
         task.signals.failure.connect(deliver_failure)
         task.signals.finished.connect(cleanup)
         self.statusBar().showMessage(busy_message)
-        self.setCursor(Qt.BusyCursor)
+        self.setCursor(Qt.CursorShape.BusyCursor)
         self._refresh_cancel_button()
         QThreadPool.globalInstance().start(task)
         return task
@@ -545,8 +590,8 @@ class MainWindow(QMainWindow):
             button.setText(label)
             button.setAccessibleName(label)
             button.setCheckable(True)
-            button.setToolButtonStyle(Qt.ToolButtonTextOnly)
-            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda _=False, k=key: self.show_page(k))
             button.setToolTip(tip)
             side.addWidget(button)
@@ -749,7 +794,7 @@ class MainWindow(QMainWindow):
         # Parameter forms were built for the previous tab's columns.
         item = self.analysis_list.currentItem() if hasattr(self, "analysis_list") else None
         if item is not None:
-            self._build_parameter_widgets(str(item.data(Qt.UserRole) or ""))
+            self._build_parameter_widgets(str(item.data(Qt.ItemDataRole.UserRole) or ""))
         step_item = self.step_list.currentItem() if hasattr(self, "step_list") else None
         if step_item is not None:
             self._on_step_selected(step_item)
@@ -853,11 +898,17 @@ class MainWindow(QMainWindow):
         self.history.clear()
         self.history.addItem("Nothing changed yet")
 
+    def _recent_files(self) -> list[str]:
+        """Recently opened paths from settings, always as a list of strings."""
+        stored = self.settings.value("recentFiles", [])
+        if isinstance(stored, str):
+            return [stored]
+        if isinstance(stored, (list, tuple)):
+            return [str(path) for path in stored]
+        return []
+
     def _remember_recent(self, path: str) -> None:
-        recents = self.settings.value("recentFiles", [])
-        if isinstance(recents, str):
-            recents = [recents]
-        recents = [r for r in recents if r != path][:9]
+        recents = [r for r in self._recent_files() if r != path][:9]
         recents.insert(0, path)
         self.settings.setValue("recentFiles", recents)
         self._fill_recents()
@@ -945,22 +996,19 @@ class MainWindow(QMainWindow):
         if item is None:
             return
         path = item.text()
-        recents = self.settings.value("recentFiles", [])
-        if isinstance(recents, str):
-            recents = [recents]
-        self.settings.setValue("recentFiles", [r for r in recents if r != path])
+        self.settings.setValue(
+            "recentFiles", [r for r in self._recent_files() if r != path]
+        )
         self._fill_recents()
 
     def _fill_recents(self) -> None:
         if not hasattr(self, "recent_list"):
             return
         self.recent_list.clear()
-        recents = self.settings.value("recentFiles", [])
-        if isinstance(recents, str):
-            recents = [recents]
+        recents = self._recent_files()
         if not recents:
             item = QListWidgetItem("No files opened yet - use 'Open my file' above.")
-            item.setFlags(Qt.NoItemFlags)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.recent_list.addItem(item)
             return
         for path in recents:
@@ -971,11 +1019,8 @@ class MainWindow(QMainWindow):
         if path.exists():
             self._load_path(path)
         else:
-            recents = self.settings.value("recentFiles", [])
-            if isinstance(recents, str):
-                recents = [recents]
             self.settings.setValue(
-                "recentFiles", [r for r in recents if r != str(path)]
+                "recentFiles", [r for r in self._recent_files() if r != str(path)]
             )
             self._fill_recents()
             QMessageBox.warning(
@@ -1121,7 +1166,7 @@ class MainWindow(QMainWindow):
         self.model.edited.connect(self._on_cell_edited)
         self.view = QTableView()
         self.view.setModel(self.model)
-        self.view.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.view.setAlternatingRowColors(True)
         self.view.setToolTip(
             "Edit cells directly - headers stay pinned while you scroll.\n"
@@ -1157,7 +1202,7 @@ class MainWindow(QMainWindow):
             if self.model.validation_for(column):
                 self.view.setItemDelegateForColumn(index, self.validation_delegate)
             else:
-                self.view.setItemDelegateForColumn(index, None)
+                self.view.setItemDelegateForColumn(index, self.view.itemDelegate())
 
     def _validation_lists_dialog(self) -> None:
         names = self.model.column_names()
@@ -1194,7 +1239,12 @@ class MainWindow(QMainWindow):
 
         buttons = QHBoxLayout()
         clear_button = QPushButton("Clear")
-        clear_button.clicked.connect(lambda: (values_input.setText(""), accept()))
+
+        def clear_values() -> None:
+            values_input.setText("")
+            accept()
+
+        clear_button.clicked.connect(clear_values)
         apply_button = QPushButton("OK")
         apply_button.setObjectName("primary")
         apply_button.clicked.connect(lambda: accept())
@@ -1285,7 +1335,7 @@ class MainWindow(QMainWindow):
         )
         layout.addLayout(column)
 
-        splitter = QSplitter(Qt.Horizontal)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -1329,7 +1379,7 @@ class MainWindow(QMainWindow):
         self.step_param_widget.setLayout(QVBoxLayout())
         param_scroll = QScrollArea()
         param_scroll.setWidgetResizable(True)
-        param_scroll.setFrameShape(QFrame.NoFrame)
+        param_scroll.setFrameShape(QFrame.Shape.NoFrame)
         param_scroll.setWidget(self.step_param_widget)
         right_layout.addWidget(param_scroll, 1)
 
@@ -1375,14 +1425,14 @@ class MainWindow(QMainWindow):
                 header = QListWidgetItem(
                     self._STEP_CATEGORY_LABELS.get(category, category.title())
                 )
-                header.setFlags(Qt.NoItemFlags)
+                header.setFlags(Qt.ItemFlag.NoItemFlags)
                 font = QFont()
                 font.setBold(True)
                 header.setFont(font)
-                header.setData(Qt.UserRole, "")
+                header.setData(Qt.ItemDataRole.UserRole, "")
                 self.step_list.addItem(header)
             item = QListWidgetItem(str(entry.get("friendly_name") or entry.get("title")))
-            item.setData(Qt.UserRole, str(entry.get("name") or ""))
+            item.setData(Qt.ItemDataRole.UserRole, str(entry.get("name") or ""))
             item.setToolTip(str(entry.get("description") or ""))
             self.step_list.addItem(item)
 
@@ -1397,7 +1447,7 @@ class MainWindow(QMainWindow):
 
         for index in range(self.step_list.count()):
             item = self.step_list.item(index)
-            if item.data(Qt.UserRole) in (None, ""):
+            if item.data(Qt.ItemDataRole.UserRole) in (None, ""):
                 flush_header()
                 header = item
                 header_has_visible = False
@@ -1409,14 +1459,15 @@ class MainWindow(QMainWindow):
 
     def _on_step_selected(self, item: QListWidgetItem) -> None:
         """Handle selection of a step - build its parameter widgets."""
-        code = item.data(Qt.UserRole)
+        code = item.data(Qt.ItemDataRole.UserRole)
         if not code:
             return
 
         entries = list_steps()
         entry = next((e for e in entries if e.get("name") == code), None)
         self._build_params_from_entry(entry, self.step_param_widget, "_step_param_widgets")
-        self._step_desc.setText(str(entry.get("description") or ""))
+        description = entry.get("description") if entry is not None else None
+        self._step_desc.setText(str(description or ""))
         self.apply_step_btn.setEnabled(True)
 
     def _collect_step_params(self) -> dict[str, Any]:
@@ -1451,7 +1502,7 @@ class MainWindow(QMainWindow):
         item = self.step_list.currentItem()
         if not item:
             return
-        step_name = item.data(Qt.UserRole)
+        step_name = item.data(Qt.ItemDataRole.UserRole)
         if not step_name:
             return
 
@@ -1520,7 +1571,7 @@ class MainWindow(QMainWindow):
         )
         layout.addLayout(column)
 
-        splitter = QSplitter(Qt.Horizontal)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
 
         # Left: searchable, grouped catalogue + quick profile.
         left = QWidget()
@@ -1587,7 +1638,7 @@ class MainWindow(QMainWindow):
         self.result_table_scroll = QScrollArea()
         self.result_table_scroll.setWidgetResizable(True)
         self.result_table_scroll.setMinimumHeight(150)
-        self.result_table_scroll.setFrameShape(QFrame.NoFrame)
+        self.result_table_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.result_table_container = QWidget()
         self.result_table_container_layout = QVBoxLayout(self.result_table_container)
         self.result_table_scroll.setWidget(self.result_table_container)
@@ -1600,7 +1651,7 @@ class MainWindow(QMainWindow):
         self._charts_scroll = QScrollArea()
         self._charts_scroll.setWidgetResizable(True)
         self._charts_scroll.setMinimumHeight(160)
-        self._charts_scroll.setFrameShape(QFrame.NoFrame)
+        self._charts_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._charts_container = QWidget()
         self._charts_layout = QVBoxLayout(self._charts_container)
         self._charts_scroll.setWidget(self._charts_container)
@@ -1618,8 +1669,8 @@ class MainWindow(QMainWindow):
 
         detail_scroll = QScrollArea()
         detail_scroll.setWidgetResizable(True)
-        detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        detail_scroll.setFrameShape(QFrame.NoFrame)
+        detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
         detail.setMinimumWidth(0)
         detail_scroll.setWidget(detail)
         right_layout.addWidget(detail_scroll, 1)
@@ -1667,14 +1718,14 @@ class MainWindow(QMainWindow):
                 header = QListWidgetItem(
                     self._ANALYSIS_CATEGORY_LABELS.get(category, category.title())
                 )
-                header.setFlags(Qt.NoItemFlags)
+                header.setFlags(Qt.ItemFlag.NoItemFlags)
                 font = QFont()
                 font.setBold(True)
                 header.setFont(font)
-                header.setData(Qt.UserRole, "")
+                header.setData(Qt.ItemDataRole.UserRole, "")
                 self.analysis_list.addItem(header)
             item = QListWidgetItem(str(entry.get("title") or entry.get("name")))
-            item.setData(Qt.UserRole, str(entry.get("name") or ""))
+            item.setData(Qt.ItemDataRole.UserRole, str(entry.get("name") or ""))
             item.setToolTip(str(entry.get("description") or ""))
             self.analysis_list.addItem(item)
 
@@ -1689,7 +1740,7 @@ class MainWindow(QMainWindow):
 
         for index in range(self.analysis_list.count()):
             item = self.analysis_list.item(index)
-            if item.data(Qt.UserRole) in (None, ""):
+            if item.data(Qt.ItemDataRole.UserRole) in (None, ""):
                 flush_header()
                 header = item
                 header_has_visible = False
@@ -1723,10 +1774,14 @@ class MainWindow(QMainWindow):
             attr_name: Attribute name (on ``self``) to store the {name: widget} map.
         """
         # Clear existing widget children
-        while container_widget.layout().count():
-            child = container_widget.layout().takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+        layout = container_widget.layout()
+        if layout is None:
+            layout = QVBoxLayout(container_widget)
+        while layout.count():
+            child = layout.takeAt(0)
+            widget = child.widget() if child is not None else None
+            if widget is not None:
+                widget.deleteLater()
 
         setattr(self, attr_name, {})
         if not entry:
@@ -1846,18 +1901,18 @@ class MainWindow(QMainWindow):
             row.setContentsMargins(0, 4, 0, 4)
             row_widget = QWidget()
             row_widget.setLayout(row)
-            container_widget.layout().addWidget(row_widget)
+            layout.addWidget(row_widget)
 
     def _collect_param_values(self) -> dict[str, Any]:
         """Collect resolved parameter values from the parameter widgets of the current analysis.
 
         Returns a mapping of StepParam name -> resolved value (or None if no widget).
         """
-        return self._param_widgets
+        return getattr(self, "_param_widgets", {})
 
     def _on_analysis_selected(self, item: QListWidgetItem) -> None:
         """Handle selection of an analysis item - build and show parameter widgets."""
-        code = item.data(Qt.UserRole)
+        code = item.data(Qt.ItemDataRole.UserRole)
         if not code:
             return
 
@@ -1892,7 +1947,7 @@ class MainWindow(QMainWindow):
         item = self.analysis_list.currentItem()
         if not item:
             return
-        selected_name = str(item.data(Qt.UserRole) or "")
+        selected_name = str(item.data(Qt.ItemDataRole.UserRole) or "")
         if not selected_name:
             return
         if getattr(self, "_param_for_analysis", None) != selected_name:
@@ -2087,8 +2142,9 @@ class MainWindow(QMainWindow):
         # Clear previous table widgets
         while self.result_table_container_layout.count():
             child = self.result_table_container_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+            widget = child.widget() if child is not None else None
+            if widget is not None:
+                widget.deleteLater()
 
         tables = result.tables or ()
         if not tables:
@@ -2116,9 +2172,9 @@ class MainWindow(QMainWindow):
             qtable.setRowCount(len(shown))
             qtable.setColumnCount(len(columns))
             qtable.setHorizontalHeaderLabels([str(c) for c in columns])
-            qtable.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            qtable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
             qtable.setAlternatingRowColors(True)
-            qtable.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+            qtable.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
             qtable.verticalHeader().setDefaultSectionSize(24)
 
             for r, row in enumerate(shown):
@@ -2149,8 +2205,9 @@ class MainWindow(QMainWindow):
         # Clear any existing chart widgets
         while self._charts_layout.count():
             child = self._charts_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+            widget = child.widget() if child is not None else None
+            if widget is not None:
+                widget.deleteLater()
 
         rendered = 0
         chart_errors: list[str] = []
@@ -2161,7 +2218,7 @@ class MainWindow(QMainWindow):
                 size = renderer.defaultSize()
                 if size.width() <= 0 or size.height() <= 0:
                     continue
-                image = QImage(size.width(), size.height(), QImage.Format_ARGB32)
+                image = QImage(size.width(), size.height(), QImage.Format.Format_ARGB32)
                 image.fill(0xFFFFFFFF)
                 painter = QPainter(image)
                 renderer.render(painter)
@@ -2171,7 +2228,7 @@ class MainWindow(QMainWindow):
                 caption = QLabel(str(title))
                 caption.setObjectName("cardTitle")
                 pixmap_label = QLabel()
-                pixmap_label.setAlignment(Qt.AlignCenter)
+                pixmap_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 pixmap_label.setPixmap(QPixmap.fromImage(image))
                 self._charts_layout.addWidget(caption)
                 self._charts_layout.addWidget(pixmap_label)
@@ -2620,8 +2677,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(close)
         dialog.exec()
 
-    def keyPressEvent(self, event):
-        if event.modifiers() == Qt.ControlModifier and event.key() == Qt.Key_Z:
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.modifiers() == Qt.KeyboardModifier.ControlModifier and event.key() == Qt.Key.Key_Z:
             self.undo()
             return
         super().keyPressEvent(event)

@@ -84,9 +84,3 @@ warn_redundant_casts = true
 no_implicit_optional = true
 check_untyped_defs = true
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-# PySide6 stubs model scoped enums only; the desktop shell is also excluded
-# from coverage (see tool.coverage). Kernel/CLI/API remain fully checked.
-module = "data_studio.ui.*"
-ignore_errors = true
