@@ -154,25 +154,49 @@ def quick_profile_plan(df: pd.DataFrame) -> list[dict[str, Any]]:
     return plan
 
 
-def run_quick_profile(df: pd.DataFrame) -> list[dict[str, Any]]:
+def run_quick_profile(
+    df: pd.DataFrame,
+    should_cancel: Any = None,
+) -> list[dict[str, Any]]:
     """Run the quick-profile plan; failures are reported, never raised.
 
     Each outcome is ``{"analysis", "status", "result"|"error"}`` with status
-    ``"ok"``, ``"error"`` or ``"skipped"``.
+    ``"ok"``, ``"error"``, ``"skipped"`` or ``"cancelled"``. When
+    ``should_cancel`` (a zero-argument callable) returns true before an
+    analysis starts, that analysis — and every one after it — is reported
+    as cancelled instead of running, so a long profile can stop between
+    analyses even though a single analysis cannot be interrupted.
     """
 
     plan = quick_profile_plan(df)
     runnable = [item for item in plan if "skip" not in item]
     engine = DuckDBEngine(database=":memory:")
+    outcomes: list[dict[str, Any]] = []
     try:
         context = _context_for(engine, df)
-        outcomes = DEFAULT_ANALYSIS_REGISTRY.run_many(
-            context,
-            [
-                {"analysis": item["analysis"], "params": item["params"]}
-                for item in runnable
-            ],
-        )
+        for item in runnable:
+            name = item["analysis"]
+            if should_cancel is not None and should_cancel():
+                outcomes.append(
+                    {
+                        "analysis": name,
+                        "status": "cancelled",
+                        "error": "Cancelled before it ran.",
+                    }
+                )
+                continue
+            try:
+                outcome_result = DEFAULT_ANALYSIS_REGISTRY.run(
+                    name, context, item["params"]
+                )
+            except Exception as exc:  # one bad analysis must not lose the rest
+                outcomes.append(
+                    {"analysis": name, "status": "error", "error": str(exc)}
+                )
+            else:
+                outcomes.append(
+                    {"analysis": name, "status": "ok", "result": outcome_result}
+                )
     finally:
         engine.close()
 

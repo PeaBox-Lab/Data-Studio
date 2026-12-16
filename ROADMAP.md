@@ -120,7 +120,7 @@ Not exposed (requires a second dataset in project mode): join, union.
 
 ## Next (0.10, from the 2026-12-12 audit)
 
-- Desktop analyses/steps now run off the UI thread with a status-bar progress message (cancel + preview/streaming grid mode for very large files still to come, instead of materialising everything in the Qt model).
+- Desktop analyses/steps now run off the UI thread with a status-bar progress message and a **Cancel** button: single operations finish but discard their result, and a quick profile stops between analyses with a partial report (preview/streaming grid mode for very large files still to come, instead of materialising everything in the Qt model).
 - Sheet picker before import: desktop tab picker plus a workspace worksheet dropdown populated by `POST /api/v1/datasets/describe-upload`, and every imported dataset records its source sheet (`source_sheet` in the manifest, CLI `datasets` output and API dataset payloads).
 - CLI `analyze-many` mirroring `POST /api/v1/analyses/batch` (done); `xlrd` is in the `excel` extra alongside `openpyxl`, so legacy `.xls` files import and list tabs.
 - Single version scheme, locked dependencies, CI running mypy, packaged installers (see [`docs/AUDIT_2026-12-12.md`](docs/AUDIT_2026-12-12.md)).

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -168,6 +169,70 @@ def test_analysis_runs_in_background(window) -> None:
     _wait_background(window.app_ref, lambda: window.run_analysis_btn.isEnabled())
     assert window.run_analysis_btn.isEnabled() is True
     assert window.result_box.toPlainText()
+
+
+def test_background_cancel_discards_result(window) -> None:
+    """Cancelling discards the outcome, restores controls via on_cancelled."""
+    import threading
+
+    calls: list[tuple[str, Any]] = []
+    release = threading.Event()
+
+    def slow() -> str:
+        assert release.wait(timeout=30)
+        return "value"
+
+    window.run_in_background(
+        slow,
+        on_success=lambda value: calls.append(("ok", value)),
+        on_failure=lambda message: calls.append(("err", message)),
+        on_cancelled=lambda: calls.append(("cancelled", None)),
+    )
+    assert window.cancel_work_btn.isEnabled()  # work is in flight
+    window.cancel_background_work()
+    release.set()
+    _wait_background(window.app_ref, lambda: calls == [("cancelled", None)])
+    assert calls == [("cancelled", None)]
+    assert window.cancel_work_btn.isEnabled() is False  # nothing left running
+
+
+def test_quick_profile_cancel_stops_between_analyses(window, monkeypatch) -> None:
+    """The Cancel button stops a quick profile between analyses (partial report)."""
+    import threading
+
+    import data_studio.ui.app as app_module
+
+    original = app_module.run_quick_profile
+    gate = threading.Event()
+
+    def slow_profile(df, should_cancel=None):
+        assert gate.wait(timeout=30)
+        return original(df, should_cancel=should_cancel)
+
+    monkeypatch.setattr(app_module, "run_quick_profile", slow_profile)
+    window._on_run_quick_profile()
+    assert window.cancel_work_btn.isEnabled()
+    window.cancel_background_work()
+    gate.set()
+    _wait_background(
+        window.app_ref,
+        lambda: "cancelled" in window.result_box.toPlainText(),
+    )
+    text = window.result_box.toPlainText()
+    assert "cancelled" in text
+    assert window.quick_profile_btn.isEnabled()
+    assert window.cancel_work_btn.isEnabled() is False
+
+
+def test_run_quick_profile_should_cancel_unit() -> None:
+    from data_studio.ui.analyses import run_quick_profile
+
+    frame = pd.DataFrame({"amount": [1.0, 2.0, 3.0], "label": ["a", "b", "c"]})
+    outcomes = run_quick_profile(frame, should_cancel=lambda: True)
+    statuses = {outcome["status"] for outcome in outcomes}
+    assert "cancelled" in statuses
+    # Nothing runnable actually ran.
+    assert "ok" not in statuses
 
 
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:

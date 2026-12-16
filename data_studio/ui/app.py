@@ -324,7 +324,16 @@ class MainWindow(QMainWindow):
         self._undo_by_sheet: dict[str, list[tuple[pd.DataFrame, str]]] = {}
         self._param_for_analysis: str | None = None
         self._chart_drawn = False
+        self._quick_cancel_requested = False
         self._build()
+        self.cancel_work_btn = QPushButton("Cancel")
+        self.cancel_work_btn.setToolTip(
+            "Cancel the running analysis, step or quick profile "
+            "(its result is discarded when it finishes)"
+        )
+        self.cancel_work_btn.clicked.connect(self.cancel_background_work)
+        self.cancel_work_btn.setEnabled(False)
+        self.statusBar().addPermanentWidget(self.cancel_work_btn)
         self._install_shortcuts()
         self.load_frame(core.SAMPLE, name="Sample data", remember=False, announce=False)
         self.statusBar().showMessage("Ready - try the buttons on the left, starting with Start.")
@@ -349,34 +358,89 @@ class MainWindow(QMainWindow):
         on_success: Any,
         on_failure: Any,
         busy_message: str = "Working…",
+        on_cancelled: Any = None,
+        discard_on_cancel: bool = True,
         **kwargs: Any,
     ) -> FunctionTask:
         """Run ``function`` off the UI thread and dispatch its outcome back.
 
         The status bar shows ``busy_message`` until the task finishes; the
-        outcome callbacks always run on the UI thread.
+        outcome callbacks always run on the UI thread. When the user cancels
+        (see :meth:`cancel_background_work`), a running callable cannot be
+        interrupted safely, so by default its outcome is discarded and
+        ``on_cancelled`` (if given) restores the controls instead. Operations
+        that can stop between steps (quick profile) pass
+        ``discard_on_cancel=False`` and their own ``should_cancel`` callable;
+        their partial outcomes are then delivered normally.
         """
 
         task = FunctionTask(function, *args, **kwargs)
+        token: dict[str, bool] = {"cancelled": False}
         # Keep a reference until the pool is done: a QRunnable queued for
         # execution must not be garbage-collected before it runs.
-        running: list[FunctionTask] = getattr(self, "_background_tasks", [])
+        running: list[tuple[FunctionTask, dict[str, bool]]] = getattr(
+            self, "_background_tasks", []
+        )
         self._background_tasks = running
-        running.append(task)
+        running.append((task, token))
+
+        def deliver_success(outcome: Any) -> None:
+            if discard_on_cancel and token["cancelled"]:
+                return
+            on_success(outcome)
+
+        def deliver_failure(message: str) -> None:
+            if discard_on_cancel and token["cancelled"]:
+                return
+            on_failure(message)
 
         def cleanup() -> None:
-            if task in running:
-                running.remove(task)
+            entry = (task, token)
+            if entry in running:
+                running.remove(entry)
             self.unsetCursor()
-            self.statusBar().showMessage("Done.", 4000)
+            if token["cancelled"]:
+                if discard_on_cancel and on_cancelled is not None:
+                    on_cancelled()
+                self.statusBar().showMessage("Cancelled.", 6000)
+            else:
+                self.statusBar().showMessage("Done.", 4000)
+            self._refresh_cancel_button()
 
-        task.signals.success.connect(on_success)
-        task.signals.failure.connect(on_failure)
+        task.signals.success.connect(deliver_success)
+        task.signals.failure.connect(deliver_failure)
         task.signals.finished.connect(cleanup)
         self.statusBar().showMessage(busy_message)
         self.setCursor(Qt.BusyCursor)
+        self._refresh_cancel_button()
         QThreadPool.globalInstance().start(task)
         return task
+
+    def _refresh_cancel_button(self) -> None:
+        button = getattr(self, "cancel_work_btn", None)
+        if button is not None:
+            button.setEnabled(bool(getattr(self, "_background_tasks", [])))
+
+    def cancel_background_work(self) -> None:
+        """Cancel in-flight background work at the next safe point.
+
+        Single analyses/steps run to completion but their results are
+        discarded; a quick profile also stops between analyses (via the
+        ``_quick_cancel_requested`` flag its ``should_cancel`` polls).
+        """
+
+        self._quick_cancel_requested = True
+        pending: list[tuple[FunctionTask, dict[str, bool]]] = getattr(
+            self, "_background_tasks", []
+        )
+        for _task, token in pending:
+            token["cancelled"] = True
+        if pending:
+            self.statusBar().showMessage(
+                "Cancelling… running work will be discarded when it finishes.",
+                6000,
+            )
+        self._refresh_cancel_button()
 
     # ------------------------------------------------------------- layout
 
@@ -1365,6 +1429,7 @@ class MainWindow(QMainWindow):
             params,
             on_success=done,
             on_failure=failed,
+            on_cancelled=lambda: self.apply_step_btn.setEnabled(True),
             busy_message=f"Applying {friendly}…",
         )
 
@@ -1799,6 +1864,7 @@ class MainWindow(QMainWindow):
             params,
             on_success=done,
             on_failure=failed,
+            on_cancelled=lambda: self.run_analysis_btn.setEnabled(True),
             busy_message=f"Running {title}…",
         )
 
@@ -1812,13 +1878,20 @@ class MainWindow(QMainWindow):
             self._show_analysis_error("Quick profile", message)
             self.quick_profile_btn.setEnabled(True)
 
+        self._quick_cancel_requested = False
         self.quick_profile_btn.setEnabled(False)
         self.run_in_background(
             run_quick_profile,
             df,
             on_success=self._show_quick_profile,
             on_failure=failed,
+            # The profile stops between analyses and reports partial
+            # outcomes, so its result is delivered rather than discarded.
+            discard_on_cancel=False,
             busy_message="Running quick profile…",
+            should_cancel=lambda: bool(
+                getattr(self, "_quick_cancel_requested", False)
+            ),
         )
 
     def _show_quick_profile(self, outcomes: list[dict[str, Any]]) -> None:
@@ -1840,6 +1913,9 @@ class MainWindow(QMainWindow):
             elif status == "skipped":
                 lines.append(f"--  {name}: skipped ({outcome.get('error')})")
                 diag_lines.append(f"[{name}] skipped: {outcome.get('error')}")
+            elif status == "cancelled":
+                lines.append(f"--  {name}: cancelled")
+                diag_lines.append(f"[{name}] cancelled")
             else:
                 lines.append(f"XX  {name}: {outcome.get('error')}")
                 diag_lines.append(f"[{name}] error: {outcome.get('error')}")
