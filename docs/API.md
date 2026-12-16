@@ -95,6 +95,7 @@ A project is a folder (`project.json`, Parquet datasets, JSON definitions). See
 | `GET` | `/api/v1/datasets` | List datasets with rows, schema and source summary. |
 | `POST` | `/api/v1/datasets` | Upload a file body and import it. |
 | `GET` | `/api/v1/datasets/describe-source` | Inspect a local file before import (`?path=`). |
+| `POST` | `/api/v1/datasets/describe-upload` | Inspect an uploaded file body before import (`?filename=`); lists Excel tabs for a picker. |
 | `DELETE` | `/api/v1/datasets/{dataset_id}` | Remove a dataset. |
 | `GET` | `/api/v1/datasets/{dataset_id}/schema` | Typed `TableSchema`. |
 | `GET` | `/api/v1/datasets/{dataset_id}/preview` | First `limit` rows (`0-5000`). |

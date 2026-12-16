@@ -137,6 +137,7 @@ class DatasetEntry:
     created_at: str = field(default_factory=utc_now_iso)
     rows: int | None = None
     source: str | None = None
+    source_sheet: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not _DATASET_ID.match(self.id):
@@ -167,6 +168,9 @@ class DatasetEntry:
         if self.source is not None:
             source = self.source.strip()
             object.__setattr__(self, "source", source or None)
+        if self.source_sheet is not None:
+            sheet = self.source_sheet.strip()
+            object.__setattr__(self, "source_sheet", sheet or None)
 
     @property
     def columns(self) -> tuple[str, ...]:
@@ -182,6 +186,7 @@ class DatasetEntry:
             "created_at": self.created_at,
             "rows": self.rows,
             "source": self.source,
+            "source_sheet": self.source_sheet,
         }
 
     @classmethod
@@ -195,6 +200,7 @@ class DatasetEntry:
             created_at=str(payload.get("created_at", utc_now_iso())),
             rows=payload.get("rows"),
             source=payload.get("source"),
+            source_sheet=payload.get("source_sheet"),
         )
 
 

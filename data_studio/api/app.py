@@ -17,6 +17,7 @@ import math
 import os
 import re
 import secrets
+import tempfile
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, time
@@ -583,6 +584,35 @@ def create_app(
         if not resolved.is_absolute():
             raise ValueError("'path' must be an absolute path.")
         return describe_source(resolved)
+
+    @app.post("/api/v1/datasets/describe-upload", tags=["datasets"])
+    async def describe_dataset_upload(
+        request: Request,
+        filename: str = Query(..., description="Original file name, including suffix."),
+    ) -> dict[str, Any]:
+        """Describe an uploaded file (format, Excel sheets) before importing it.
+
+        Upload counterpart of ``describe-source``: the bytes are inspected
+        from a temporary file and discarded, so the workspace can offer a
+        tab picker for a file the server has never seen on disk. The
+        returned ``path`` is the client-supplied filename, not a server path.
+        """
+
+        data = await request.body()
+        if not data:
+            raise HTTPException(status_code=400, detail="The request body is empty.")
+        suffix = Path(filename).suffix
+        descriptor, temporary_name = tempfile.mkstemp(prefix=".describe-", suffix=suffix)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(data)
+            payload = describe_source(temporary)
+        finally:
+            temporary.unlink(missing_ok=True)
+        payload["path"] = filename
+        payload["name"] = Path(filename).name
+        return payload
 
     @app.delete("/api/v1/datasets/{dataset_id}", tags=["datasets"])
     def remove_dataset(dataset_id: str) -> dict[str, Any]:

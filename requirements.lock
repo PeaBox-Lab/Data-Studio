@@ -64,4 +64,5 @@ tzdata==2026.6
 uvicorn==0.54.0
 watchfiles==1.3.0
 websockets==17.4
+xlrd==2.0.2
 

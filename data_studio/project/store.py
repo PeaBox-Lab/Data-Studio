@@ -29,7 +29,7 @@ from ..engine.duckdb_engine import (
 from ..engine.duckdb_engine import (
     quote_identifier as _quote,
 )
-from ..io.readers import read_excel_sheets, read_source
+from ..io.readers import excel_sheets, read_excel_sheets, read_source
 from ..io.sniff import CsvOptions, SourceFormat, detect_format
 from ..io.writers import write_table, write_workbook
 from ..kernel.schema import TableSchema
@@ -55,6 +55,41 @@ from .manifest import (
 PIPELINE_FILENAME = "pipeline.json"
 _DATASET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _UNSAFE_ID_CHARS = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+def _source_sheet_name(
+    path: Path,
+    sheet_name: str | int,
+    source_format: str | SourceFormat | None,
+) -> str | None:
+    """Worksheet name a single-sheet Excel import came from, when it is known.
+
+    A string selector is recorded as-is; an index is resolved against the
+    workbook's tab list. Non-Excel sources and any failure to inspect the
+    file yield ``None`` (provenance is best-effort, never a reason to fail
+    an import that already read successfully).
+    """
+
+    fmt = source_format
+    if fmt is None:
+        try:
+            fmt = detect_format(path)
+        except Exception:  # provenance must not fail the import
+            return None
+    elif isinstance(fmt, str):
+        try:
+            fmt = SourceFormat(fmt.casefold())
+        except ValueError:
+            return None
+    if fmt is not SourceFormat.EXCEL:
+        return None
+    if isinstance(sheet_name, str):
+        return sheet_name.strip() or None
+    try:
+        sheets = excel_sheets(path)
+    except Exception:  # provenance must not fail the import
+        return None
+    return sheets[sheet_name] if 0 <= sheet_name < len(sheets) else None
 
 
 class ProjectError(RuntimeError):
@@ -112,6 +147,7 @@ class DatasetSummary:
     schema: TableSchema
     checksum_sha256: str
     source: str | None = None
+    source_sheet: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -123,6 +159,7 @@ class DatasetSummary:
             "schema": self.schema.to_dict(),
             "checksum_sha256": self.checksum_sha256,
             "source": self.source,
+            "source_sheet": self.source_sheet,
         }
 
 
@@ -210,6 +247,7 @@ class Project:
                 schema=entry.schema,
                 checksum_sha256=entry.checksum_sha256,
                 source=entry.source,
+                source_sheet=entry.source_sheet,
             )
             for entry in self.manifest.datasets
         ]
@@ -261,6 +299,7 @@ class Project:
             replace=replace,
             strict_replace=True,
             source_name=source_name or str(resolved),
+            source_sheet=_source_sheet_name(resolved, sheet_name, source_format),
         )
 
     def add_excel_workbook(
@@ -315,6 +354,7 @@ class Project:
                     dataset_id=f"{prefix}__{sheet_name}",
                     replace=replace,
                     source_name=source_name or str(resolved),
+                    source_sheet=sheet_name,
                 )
             )
         return entries
@@ -373,6 +413,9 @@ class Project:
             replace=replace,
             strict_replace=False,
             source_name=", ".join(str(path) for path in resolved_sources),
+            # Every file was read from the same sheet selector, so recording
+            # the first file's resolved tab is truthful for the union.
+            source_sheet=_source_sheet_name(resolved_sources[0], sheet_name, source_format),
         )
 
     def _store_table(
@@ -383,6 +426,7 @@ class Project:
         replace: bool,
         source_name: str,
         strict_replace: bool = False,
+        source_sheet: str | None = None,
     ) -> DatasetEntry:
         """Write a lazy table into the project as Parquet and record it."""
 
@@ -408,6 +452,7 @@ class Project:
             checksum_sha256=sha256_file(destination),
             rows=stored.count(),
             source=source_name,
+            source_sheet=source_sheet,
         )
         manifest = (
             self.manifest.replace_dataset(entry)

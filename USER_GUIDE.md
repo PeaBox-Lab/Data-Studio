@@ -75,6 +75,7 @@ Terminal equivalents live under `data-studio` (see `README.md`): `model-derive`,
 Handy new spots in the workspace:
 
 - **Prepare → Formula bar** for typed expressions (`round(amount * 1.2, 2)`) with live checks, plus fill down, find &amp; replace, rename, cast, drop and copy-as-TSV.
+- **Data → Import** — choose an Excel file and its tabs appear in the worksheet dropdown *before* you import; each imported dataset remembers which tab it came from (shown in the dataset list and `data-studio datasets`).
 - **Pivot** (new screen) for quick cross-tabs with per-value aggregations - including a one-click "Add to pipeline".
 - **Data → Preview → Conditional formatting** to colour cells once and forget: data bars, heatmap or highlight rules saved in the project. The desktop app adds **Lists…** to restrict a column to allowed values.
 - **Experiments** (new screen) to train a regression/classification model on the cleaned data, rank runs on the leaderboard and monitor drift against the saved profile. Runs live in the project under `experiments/`.

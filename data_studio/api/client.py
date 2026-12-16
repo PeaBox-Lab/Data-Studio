@@ -215,6 +215,14 @@ class DataStudioClient:
             "GET", "/api/v1/datasets/describe-source", params={"path": str(path)}
         )
 
+    def describe_upload(self, data: bytes, filename: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/v1/datasets/describe-upload",
+            params={"filename": filename},
+            data=data,
+        )
+
     def remove_dataset(self, dataset_id: str) -> dict[str, Any]:
         return self._request("DELETE", f"/api/v1/datasets/{dataset_id}")
 

@@ -704,7 +704,9 @@
                   <input type="checkbox" id="datasetAllSheets" aria-label="Import every Excel tab">
                   <span>Excel: import every tab as its own dataset</span>
                 </label>
-                <input id="datasetSheet" placeholder="Excel tab name (optional)" aria-label="Excel worksheet name" data-tip="Excel only: import just this tab instead of the first one. Leave empty for the first tab.">
+                <select id="datasetSheet" aria-label="Excel worksheet to import" data-tip="Excel only: choose which tab to import. The list is filled from the chosen file; leave it on First tab to use the first worksheet.">
+                  <option value="">First tab</option>
+                </select>
               </div>
               <p class="hint">Imports are normalised into project-owned Parquet snapshots, so analysis never depends on the original file moving.</p>
               <div id="datasetList" class="dataset-list"></div>
@@ -1977,7 +1979,7 @@ function renderDatasets() {
     const button = el("button", { class: `dataset-item ${active ? "active" : ""}`, type: "button", "data-tip": `${dataset.id} · ${dataset.rows === null ? "?" : dataset.rows.toLocaleString()} rows · ${dataset.columns} columns` },
       el("div", { class: "ds-main" },
         el("strong", { text: dataset.id }),
-        el("span", { class: "meta", text: `${dataset.rows === null ? "?" : dataset.rows.toLocaleString()} rows · ${dataset.columns} columns` })
+        el("span", { class: "meta", text: `${dataset.rows === null ? "?" : dataset.rows.toLocaleString()} rows · ${dataset.columns} columns${dataset.source_sheet ? ` · tab ${dataset.source_sheet}` : ""}` })
       ),
       el("span", { class: `pill tag ${dataset.format === "parquet" ? "gray" : ""}`, text: dataset.format })
     );
@@ -5299,6 +5301,32 @@ function bindEvents() {
     }, "projectStatus", "Project opened.");
   });
 
+  async function refreshSheetPicker() {
+    const picker = document.getElementById("datasetSheet");
+    const fileInput = document.getElementById("datasetFile");
+    if (!picker || !fileInput) return;
+    picker.replaceChildren(el("option", { value: "", text: "First tab" }));
+    const files = fileInput.files;
+    if (!files || files.length !== 1) return;
+    const file = files[0];
+    if (!/\.(xlsx|xlsm|xls)$/i.test(file.name)) return;
+    try {
+      const info = await api(`/api/v1/datasets/describe-upload?filename=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file
+      });
+      for (const sheet of info.sheets || []) {
+        picker.append(el("option", { value: sheet, text: sheet }));
+      }
+    } catch {
+      setStatus("datasetStatus", "Could not list Excel tabs; the first tab will be imported.", true);
+    }
+  }
+  document.getElementById("datasetFile")?.addEventListener("change", () => {
+    refreshSheetPicker();
+  });
+
   document.getElementById("datasetAllSheets")?.addEventListener("change", (event) => {
     const sheetInput = document.getElementById("datasetSheet");
     if (sheetInput) sheetInput.disabled = event.target.checked;
@@ -5323,6 +5351,7 @@ function bindEvents() {
       }
       document.getElementById("datasetFile").value = "";
       document.getElementById("datasetId").value = "";
+      refreshSheetPicker();
       await refreshDatasets();
       await refreshSaved({ quiet: true });
       await refreshModel({ quiet: true });

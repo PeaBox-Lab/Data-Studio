@@ -369,13 +369,14 @@ def _cmd_datasets(args: argparse.Namespace) -> int:
                 print("No datasets in this project.")
                 return 0
             _print_table(
-                ("id", "rows", "columns", "format", "path"),
+                ("id", "rows", "columns", "format", "sheet", "path"),
                 [
                     (
                         summary.id,
                         summary.rows,
                         summary.columns,
                         summary.format,
+                        summary.source_sheet,
                         summary.path,
                     )
                     for summary in summaries
