@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..engine.duckdb_engine import DuckDBEngine
 from ..kernel.chart_render import render_chart
 from ..reporting import write_html_report
 from ..version import __version__ as APP_VERSION
@@ -362,6 +363,9 @@ class MainWindow(QMainWindow):
         self._param_for_analysis: str | None = None
         self._chart_drawn = False
         self._quick_cancel_requested = False
+        self._streamed_table: Any = None
+        self._streamed_sheet: str | None = None
+        self._streamed_rows = 0
         self._build()
         self.cancel_work_btn = QPushButton("Cancel")
         self.cancel_work_btn.setToolTip(
@@ -667,6 +671,9 @@ class MainWindow(QMainWindow):
         workbook: dict[str, pd.DataFrame] | None = None,
         sheet: str | None = None,
     ) -> None:
+        self._streamed_table = None
+        self._streamed_sheet = None
+        self._streamed_rows = 0
         self._workbook = dict(workbook) if workbook else {name: df}
         self._current_sheet = sheet or next(iter(self._workbook), name)
         self._workbook[self._current_sheet] = df
@@ -718,6 +725,9 @@ class MainWindow(QMainWindow):
     def _on_sheet_changed(self, sheet: str) -> None:
         if not sheet or sheet == self._current_sheet or sheet not in self._workbook:
             return
+        if self._streamed_table is not None:
+            # Never leave a preview behind as if it were the whole tab.
+            self.materialize_streamed()
         self._stash_current_sheet()
         if self._current_sheet is not None:
             self._undo_by_sheet[self._current_sheet] = self.undo_stack
@@ -765,6 +775,15 @@ class MainWindow(QMainWindow):
 
     def _on_cell_edited(self, row: int, column_index: int, previous: object) -> None:
         """Record a grid edit so Ctrl+Z can undo it (previously bypassed undo)."""
+        if self._streamed_table is not None:
+            # The grid only holds a preview: load every row first, then carry
+            # the edit over so saving can never silently drop the rest.
+            try:
+                new_value = self.model.peek_frame().iat[row, column_index]
+            except (IndexError, ValueError):
+                return
+            self.materialize_streamed()
+            self.model.peek_frame().iat[row, column_index] = new_value
         frame_before = self.model.frame()
         try:
             frame_before.iat[row, column_index] = previous
@@ -800,7 +819,14 @@ class MainWindow(QMainWindow):
             f"{summary['rows']:,} rows  ·  {summary['columns']} columns  ·  "
             f"{summary['missing']} missing  ·  {summary['duplicates']} duplicates"
         )
-        if self.model.is_truncated:
+        if self._streamed_table is not None:
+            stats_text = (
+                f"{self._streamed_rows:,} rows (streamed)  ·  "
+                f"{summary['columns']} columns  ·  grid previews the first "
+                f"{min(summary['rows'], PREVIEW_ROW_LIMIT):,} rows  ·  "
+                "analyses use every row"
+            )
+        elif self.model.is_truncated:
             stats_text += (
                 f"  ·  Preview: showing first {PREVIEW_ROW_LIMIT:,} of "
                 f"{self.model.visible_rows:,} visible rows "
@@ -1415,6 +1441,8 @@ class MainWindow(QMainWindow):
 
     def _on_apply_step(self) -> None:
         """Apply the selected processing step to the currently loaded DataFrame."""
+        if self._streamed_table is not None:
+            self.materialize_streamed()
         df = self.current_frame()
         if df.empty:
             QMessageBox.information(self, "No data", "Open a file first.")
@@ -1855,9 +1883,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{title} failed: {message}", 8000)
 
     def _on_run_analysis(self) -> None:
-        """Run the selected analysis on the currently loaded DataFrame."""
-        df = self.current_frame()
-        if df.empty:
+        """Run the selected analysis on the currently loaded data."""
+        df = self.analysis_input()
+        if self._streamed_table is None and df.empty:
             QMessageBox.information(self, "No data", "Open a file first.")
             return
 
@@ -1918,8 +1946,8 @@ class MainWindow(QMainWindow):
 
     def _on_run_quick_profile(self) -> None:
         """Run the safe descriptive batch; report each outcome, never abort."""
-        df = self.current_frame()
-        if df.empty:
+        source = self.analysis_input()
+        if self._streamed_table is None and source.empty:
             QMessageBox.information(self, "No data", "Open a file first.")
             return
         def failed(message: str) -> None:
@@ -1930,7 +1958,7 @@ class MainWindow(QMainWindow):
         self.quick_profile_btn.setEnabled(False)
         self.run_in_background(
             run_quick_profile,
-            df,
+            source,
             on_success=self._show_quick_profile,
             on_failure=failed,
             # The profile stops between analyses and reports partial
@@ -2333,6 +2361,10 @@ class MainWindow(QMainWindow):
         self.show_page("table")
 
     def _load_path(self, path: Path) -> None:
+        if path.suffix.casefold() in {".csv", ".tsv", ".txt"} and self._open_streamed(path):
+            self._remember_recent(str(path))
+            self.show_page("table")
+            return
         try:
             workbook = core.load_workbook(path)
         except Exception as exc:  # show the real reason, in plain words
@@ -2348,6 +2380,78 @@ class MainWindow(QMainWindow):
         )
         self._remember_recent(str(path))
         self.show_page("table")
+
+    def _open_streamed(self, path: Path) -> bool:
+        """Open a delimited text file lazily: the grid previews, nothing is loaded.
+
+        The file stays a DuckDB scan until something needs every row (an edit,
+        a process step, a chart). Analyses run against the full scan, so
+        numbers cover all rows while the window only ever holds the preview.
+        """
+
+        engine = DuckDBEngine(database=":memory:")
+        try:
+            table = engine.from_csv(path, name=path.stem)
+            preview = table.preview(PREVIEW_ROW_LIMIT)
+        except Exception as exc:  # fall back to the eager reader with a reason
+            engine.close()
+            self.statusBar().showMessage(
+                f"Could not stream {path.name} ({exc}); opening it normally.",
+                8000,
+            )
+            return False
+        frame = pd.DataFrame(list(preview.rows), columns=list(preview.schema.names))
+        sheet = path.name
+        self.load_frame(
+            frame,
+            name=str(path),
+            remember=True,
+            workbook={sheet: frame},
+            sheet=sheet,
+            announce=False,
+        )
+        self._streamed_table = table
+        self._streamed_sheet = sheet
+        self._streamed_rows = table.count()
+        self._refresh_counts()
+        self.statusBar().showMessage(
+            f"Opened {path.name}: {self._streamed_rows:,} rows, "
+            f"{len(table.schema.names)} columns. The grid shows the first "
+            f"{PREVIEW_ROW_LIMIT:,} rows; analyses use every row. Editing or "
+            "applying a step loads the rest.",
+            10000,
+        )
+        return True
+
+    def materialize_streamed(self) -> None:
+        """Load every row of the streamed source into the editable frame."""
+
+        if self._streamed_table is None:
+            return
+        table = self._streamed_table
+        frame = table.to_pandas()
+        self._streamed_table = None
+        self._streamed_sheet = None
+        self._streamed_rows = 0
+        self.model.set_frame(frame)
+        if self._current_sheet is not None:
+            self._workbook[self._current_sheet] = frame
+        self._apply_validation_delegates()
+        self.history.addItem(
+            f"- Loaded all {len(frame):,} rows from the streamed source"
+        )
+        self._refresh_counts()
+        self._refresh_columns()
+        self.statusBar().showMessage(
+            f"Loaded all {len(frame):,} rows into memory.", 6000
+        )
+
+    def analysis_input(self) -> Any:
+        """The table analyses run against: the full lazy scan when streaming."""
+
+        if self._streamed_table is not None:
+            return self._streamed_table
+        return self.current_frame()
 
     def open_sample(self) -> None:
         self.load_frame(
@@ -2366,11 +2470,24 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            if Path(path).suffix.lower() in {".xlsx", ".xlsm"} and len(self._workbook) > 1:
+            streamed = self._streamed_table
+            if (
+                streamed is not None
+                and Path(path).suffix.lower() not in {".xlsx", ".xlsm"}
+            ):
+                # Streamed sources are saved from the full scan, not the preview.
+                from ..io.writers import write_table
+
+                write_table(streamed.engine, streamed, Path(path))
+                note = f" (all {self._streamed_rows:,} rows)"
+            elif Path(path).suffix.lower() in {".xlsx", ".xlsm"} and len(self._workbook) > 1:
                 self._stash_current_sheet()
                 core.save_workbook(self._workbook, path)
                 note = f" ({len(self._workbook)} tabs)"
             else:
+                if streamed is not None:
+                    # Excel needs a DataFrame: load every row first.
+                    self.materialize_streamed()
                 core.save_table(self.current_frame(), path)
                 note = ""
         except Exception as exc:
@@ -2427,6 +2544,8 @@ class MainWindow(QMainWindow):
     # charts ---------------------------------------------------------------
 
     def draw_chart(self) -> None:
+        if self._streamed_table is not None:
+            self.materialize_streamed()
         df = self.current_frame()
         if df.empty:
             QMessageBox.information(self, "No data", "Open a file first.")

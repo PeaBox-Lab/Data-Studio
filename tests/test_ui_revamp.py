@@ -264,6 +264,76 @@ def test_large_frame_preview_cap_and_edit_mapping(window) -> None:
     assert model.visible_rows < PREVIEW_ROW_LIMIT
 
 
+def test_streamed_csv_open_preview_analysis_and_edit(window, tmp_path) -> None:
+    """A CSV opens lazily: preview grid, full-table analyses, edits load all rows."""
+    import csv
+
+    from data_studio.ui.analyses import run_analysis
+    from data_studio.ui.app import PREVIEW_ROW_LIMIT
+
+    total = PREVIEW_ROW_LIMIT + 10_000
+    source = tmp_path / "big.csv"
+    with source.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["n", "label"])
+        for i in range(total):
+            writer.writerow([i, f"row-{i}"])
+
+    window._load_path(source)
+    assert window._streamed_table is not None
+    assert window._streamed_rows == total
+    assert window.model.rowCount() == PREVIEW_ROW_LIMIT
+    assert "(streamed)" in window.table_stats.text()
+
+    # Analyses run against the full lazy scan, not the preview.
+    result = run_analysis(window.analysis_input(), "descriptive_stats")
+    assert result.metrics["rows"] == total
+    from data_studio.ui.analyses import run_quick_profile
+
+    profile = run_quick_profile(window.analysis_input())
+    assert any(item["status"] == "ok" for item in profile)
+
+    # Editing a preview cell first loads every row, then applies the edit.
+    index = window.model.index(0, 0)
+    window.model.setData(index, "12345")
+    assert window._streamed_table is None
+    frame = window.current_frame()
+    assert len(frame) == total
+    assert frame.iat[0, 0] == 12345
+    assert window._workbook[window._current_sheet].shape[0] == total
+
+    window.undo()
+    assert window.current_frame().iat[0, 0] == 0
+
+
+def test_streamed_csv_save_writes_every_row(window, tmp_path, monkeypatch) -> None:
+    """Saving while streamed exports the full scan, never just the preview."""
+    import csv
+
+    from PySide6.QtWidgets import QFileDialog
+
+    from data_studio.ui.app import PREVIEW_ROW_LIMIT
+
+    total = PREVIEW_ROW_LIMIT + 500
+    source = tmp_path / "big.csv"
+    with source.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["n"])
+        for i in range(total):
+            writer.writerow([i])
+    window._load_path(source)
+    assert window._streamed_table is not None
+
+    destination = tmp_path / "saved.csv"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(destination), ""))
+    )
+    window.save_file()
+    with destination.open(encoding="utf-8") as handle:
+        saved_rows = sum(1 for _ in handle) - 1  # minus the header
+    assert saved_rows == total
+
+
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:
     frame = pd.DataFrame(
         {

@@ -18,7 +18,7 @@ import pandas as pd
 
 from ..analysis import DEFAULT_ANALYSIS_REGISTRY
 from ..analysis.registry import AnalysisContext, AnalysisResult
-from ..engine.duckdb_engine import DuckDBEngine
+from ..engine.duckdb_engine import DuckDBEngine, DuckDBTable
 from .params import inspect_columns, suggest_params
 
 
@@ -32,18 +32,37 @@ def _context_for(engine: DuckDBEngine, df: pd.DataFrame) -> AnalysisContext:
     )
 
 
+def _context_for_table(table: DuckDBTable) -> AnalysisContext:
+    return AnalysisContext(
+        dataset=str(table.name or "analysis"),
+        table=table,
+        step_ids=(),
+        engine="duckdb",
+    )
+
+
+def _planning_frame(source: pd.DataFrame | DuckDBTable, rows: int = 20_000) -> pd.DataFrame:
+    """A small DataFrame for column inspection when the source is lazy."""
+
+    if isinstance(source, pd.DataFrame):
+        return source
+    preview = source.preview(rows)
+    return pd.DataFrame(list(preview.rows), columns=list(preview.schema.names))
+
+
 def run_analysis(
-    df: pd.DataFrame,
+    df: pd.DataFrame | DuckDBTable,
     analysis_name: str | None = None,
     params: Mapping[str, Any] | None = None,
 ) -> AnalysisResult:
-    """Run an analysis on the given DataFrame and return an AnalysisResult.
+    """Run an analysis on the given table and return an AnalysisResult.
 
     The AnalysisResult contains a plain-language narrative, headline metrics,
     diagnostic warnings, and ResultTable(s) that the UI can render.
 
     Args:
-        df: The pandas DataFrame to analyze.
+        df: A pandas DataFrame, or a lazy DuckDBTable (every row is scanned
+            without materialising it).
         analysis_name: Name of the analysis to run (defaults to 'descriptive_stats').
         params: Optional mapping of StepParam name -> value (e.g. column, limit, etc.).
             ``None`` values are treated as "use the default".
@@ -51,6 +70,10 @@ def run_analysis(
     Returns:
         An AnalysisResult containing metrics, narrative, diagnostics, and result tables.
     """
+    if isinstance(df, DuckDBTable):
+        return DEFAULT_ANALYSIS_REGISTRY.run(
+            analysis_name or "descriptive_stats", _context_for_table(df), params
+        )
     engine = DuckDBEngine(database=":memory:")
     try:
         context = _context_for(engine, df)
@@ -155,7 +178,7 @@ def quick_profile_plan(df: pd.DataFrame) -> list[dict[str, Any]]:
 
 
 def run_quick_profile(
-    df: pd.DataFrame,
+    df: pd.DataFrame | DuckDBTable,
     should_cancel: Any = None,
 ) -> list[dict[str, Any]]:
     """Run the quick-profile plan; failures are reported, never raised.
@@ -166,14 +189,21 @@ def run_quick_profile(
     analysis starts, that analysis — and every one after it — is reported
     as cancelled instead of running, so a long profile can stop between
     analyses even though a single analysis cannot be interrupted.
+
+    A lazy DuckDBTable is planned from a bounded preview but every analysis
+    runs against the full scan.
     """
 
-    plan = quick_profile_plan(df)
+    plan = quick_profile_plan(_planning_frame(df))
     runnable = [item for item in plan if "skip" not in item]
-    engine = DuckDBEngine(database=":memory:")
+    engine: DuckDBEngine | None = None
+    if isinstance(df, DuckDBTable):
+        context = _context_for_table(df)
+    else:
+        engine = DuckDBEngine(database=":memory:")
+        context = _context_for(engine, df)
     outcomes: list[dict[str, Any]] = []
     try:
-        context = _context_for(engine, df)
         for item in runnable:
             name = item["analysis"]
             if should_cancel is not None and should_cancel():
@@ -198,7 +228,8 @@ def run_quick_profile(
                     {"analysis": name, "status": "ok", "result": outcome_result}
                 )
     finally:
-        engine.close()
+        if engine is not None:
+            engine.close()
 
     by_analysis = {outcome["analysis"]: outcome for outcome in outcomes}
     results: list[dict[str, Any]] = []
