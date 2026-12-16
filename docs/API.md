@@ -343,7 +343,10 @@ with no charting library or network access.
 | `GET` | `/api/v1/model/dimensions/{dimension}/values` | Slicer values with `limit` and `search`. |
 
 Measures use a safe DSL, not SQL: `sum(amount)`, `sum(amount) / count()`,
-`sum(units) where region = 'North'`, `yoy_pct(sum(amount))`, `running_total(sum(amount))`.
+`sum(units) where region = 'North'`, `yoy_pct(sum(amount))`, `running_total(sum(amount))`,
+and Tableau-style FIXED LODs such as `lod_fixed(region, sum(amount))` (the fixed
+dimensions must be among the query dimensions; the aggregate is computed per
+fixed-dimension combination over the filtered rows and broadcast to each row).
 Query request:
 
 ```json

@@ -26,6 +26,13 @@ in the prior year, ``yoy_pct(sum(amount))`` is the percentage change,
 accumulate within the calendar year/quarter/month. ``pct_of_total(sum(amount))``
 is the share of the grouped total, and ``divide(a, b[, alt])`` is safe division
 returning the fallback (or null) instead of dividing by zero.
+
+``lod_fixed(region, sum(amount))`` is a Tableau-style FIXED level-of-detail
+aggregate: the inner aggregate is computed per combination of the listed
+fixed dimensions (over the same filtered rows as the query, ignoring the
+view's other groupings) and broadcast to each grouped row. The fixed
+dimensions must be among the query's dimensions; the semantic engine
+implements it with a CTE joined back on those dimensions.
 """
 
 from __future__ import annotations
@@ -104,6 +111,22 @@ class ResolvedColumn:
 
 
 @dataclass(frozen=True, slots=True)
+class LodRef:
+    """One ``lod_fixed(...)`` occurrence inside a compiled measure.
+
+    ``dimensions`` are resolved SQL expressions for the fixed dimensions and
+    ``aggregate_sql`` is the inner aggregate; the engine turns each distinct
+    ref into a CTE grouped by those dimensions and replaces the
+    ``"__ds_lod_<index>"`` placeholder in the measure SQL with the joined
+    value.
+    """
+
+    dimensions: tuple[str, ...]
+    tables: frozenset[str]
+    aggregate_sql: str
+
+
+@dataclass(frozen=True, slots=True)
 class CompiledMeasure:
     """SQL produced for a measure expression."""
 
@@ -112,6 +135,7 @@ class CompiledMeasure:
     numeric: bool = True
     needs_time_axis: bool = False
     windowed: bool = False
+    lods: tuple[LodRef, ...] = ()
 
 
 # -- AST -------------------------------------------------------------------
@@ -182,7 +206,22 @@ class _Divide:
     fallback: _Node | None = None
 
 
-_Node = _Number | _Text | _Aggregate | _TimeIntelligence | _Unary | _Binary | _Divide
+@dataclass(frozen=True, slots=True)
+class _LodFixed:
+    dimensions: tuple[_Column, ...]
+    inner: _Aggregate
+
+
+_Node = (
+    _Number
+    | _Text
+    | _Aggregate
+    | _TimeIntelligence
+    | _Unary
+    | _Binary
+    | _Divide
+    | _LodFixed
+)
 
 
 class _TokenStream:
@@ -305,6 +344,8 @@ class _Parser:
                 return self._time_intelligence()
             if name == "divide":
                 return self._divide()
+            if name == "lod_fixed":
+                return self._lod_fixed()
         raise MeasureError(
             f"Expected a number, aggregate or '(' at position {token[2] + 1}, "
             f"found {token[1]!r}."
@@ -322,6 +363,48 @@ class _Parser:
             fallback = self._expression()
         self.stream.expect_op(")")
         return _Divide(left, right, fallback)
+
+    def _lod_fixed(self) -> _LodFixed:
+        self.stream.expect_ident()
+        self.stream.expect_op("(")
+        dimensions: list[_Column] = []
+        inner: _Aggregate | None = None
+        while True:
+            token = self.stream.peek()
+            if token is None or token[0] != "ident":
+                raise MeasureError(
+                    "lod_fixed expects dimension names then an aggregate, "
+                    "for example lod_fixed(region, sum(amount))."
+                )
+            following_index = self.stream.index + 1
+            following = (
+                self.stream.tokens[following_index]
+                if following_index < len(self.stream.tokens)
+                else None
+            )
+            if (
+                token[1].lower() in _SUPPORTED_AGGREGATES
+                and following is not None
+                and following[0] == "op"
+                and following[1] == "("
+            ):
+                inner = self._aggregate()
+                break
+            dimensions.append(_Column(self.stream.expect_ident()))
+            if self.stream.at_op(","):
+                self.stream.pop()
+                continue
+            raise MeasureError(
+                "lod_fixed expects dimension names separated by commas, "
+                "then an aggregate."
+            )
+        if not dimensions:
+            raise MeasureError(
+                "lod_fixed needs at least one fixed dimension, for example "
+                "lod_fixed(region, sum(amount))."
+            )
+        self.stream.expect_op(")")
+        return _LodFixed(tuple(dimensions), inner)
 
     def _time_intelligence(self) -> _TimeIntelligence:
         func = self.stream.expect_ident().lower()
@@ -425,6 +508,7 @@ class _Compiler:
         self.tables: set[str] = set()
         self.needs_time_axis = False
         self.windowed = False
+        self.lods: list[LodRef] = []
 
     def column(self, node: _Column) -> ResolvedColumn:
         column = self.resolve(node.name)
@@ -438,6 +522,8 @@ class _Compiler:
             return _sql_literal(node.value), False
         if isinstance(node, _Aggregate):
             return self.aggregate(node)
+        if isinstance(node, _LodFixed):
+            return self.lod_fixed(node)
         if isinstance(node, _TimeIntelligence):
             return self.time_intelligence(node)
         if isinstance(node, _Unary):
@@ -487,6 +573,20 @@ class _Compiler:
         if node.condition is not None:
             sql = f"{sql} FILTER (WHERE {self.condition(node.condition)})"
         return sql, True
+
+    def lod_fixed(self, node: _LodFixed) -> tuple[str, bool]:
+        dimension_sql: list[str] = []
+        tables: set[str] = set()
+        for dimension in node.dimensions:
+            column = self.column(dimension)
+            dimension_sql.append(column.sql)
+            tables.add(column.table)
+        aggregate_sql, numeric = self.aggregate(node.inner)
+        index = len(self.lods)
+        self.lods.append(
+            LodRef(tuple(dimension_sql), frozenset(tables), aggregate_sql)
+        )
+        return f'"__ds_lod_{index}"', numeric
 
     def time_intelligence(self, node: _TimeIntelligence) -> tuple[str, bool]:
         inner_sql, inner_numeric = self.aggregate(node.inner)
@@ -581,6 +681,7 @@ def compile_measure(
         numeric,
         needs_time_axis=compiler.needs_time_axis,
         windowed=compiler.windowed,
+        lods=tuple(compiler.lods),
     )
 
 
@@ -601,6 +702,10 @@ def referenced_columns(expression: str) -> tuple[str, ...]:
                 names.append(node.inner.column.name)
             if node.inner.condition is not None:
                 visit_condition(node.inner.condition)
+        elif isinstance(node, _LodFixed):
+            for dimension in node.dimensions:
+                names.append(dimension.name)
+            visit(node.inner)
         elif isinstance(node, _Unary):
             visit(node.operand)
         elif isinstance(node, _Binary):
@@ -629,6 +734,7 @@ def referenced_columns(expression: str) -> tuple[str, ...]:
 
 __all__ = [
     "CompiledMeasure",
+    "LodRef",
     "MeasureError",
     "ResolvedColumn",
     "compile_measure",
