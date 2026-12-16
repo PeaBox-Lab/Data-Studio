@@ -61,6 +61,7 @@ from ..semantic import (
     generate_calendar,
 )
 from ..steps.expr import compile_expression
+from ..steps.sql import q
 from ..version import __version__
 
 _CORE_PACKAGES = {
@@ -681,6 +682,167 @@ def _cmd_analyze_many(args: argparse.Namespace) -> int:
                         print(f"ERROR {item.get('analysis')}: {item.get('error')}")
                 print(f"\n{succeeded} succeeded, {failed} failed.")
         return 1 if failed else 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _prepared_table(project: Project, args: argparse.Namespace) -> Any:
+    """The pipeline output (default) or the raw dataset, as a DuckDBTable."""
+
+    if args.raw:
+        target = args.dataset or project.manifest.active_dataset
+        if not target:
+            raise ValueError("The project has no active dataset.")
+        return project.dataset_table(target)
+    return project.run_pipeline(dataset_id=args.dataset, count_rows=False).table
+
+
+def _parse_pivot_values(text: str | None) -> list[Any]:
+    from ..pivot import PivotError, PivotValue
+
+    values: list[Any] = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        raw_column, _, raw_aggregation = part.partition(":")
+        column: str | None = raw_column.strip() or None
+        aggregation = (raw_aggregation or "sum").strip().lower()
+        if column == "*":
+            column = None
+        try:
+            values.append(PivotValue(column=column, aggregation=aggregation))
+        except PivotError as exc:
+            raise ValueError(str(exc)) from exc
+    return values
+
+
+def _cmd_pivot(args: argparse.Namespace) -> int:
+    from ..pivot import PivotError, PivotQuery, pivot_query
+
+    try:
+        rows = tuple(_csv_list(args.rows))
+        values = _parse_pivot_values(args.values)
+        if not values:
+            raise ValueError("Give at least one --values entry, e.g. amount:sum.")
+        query = PivotQuery(
+            rows=rows,
+            columns=args.columns,
+            values=tuple(values),
+            limit=args.limit,
+        )
+        with _open(args) as project:
+            table = _prepared_table(project, args)
+            try:
+                result = pivot_query(project.engine, table, query)
+            except PivotError as exc:
+                raise ValueError(str(exc)) from exc
+            if args.json:
+                _print_json(result.to_dict())
+                return 0
+            names = [column.name for column in result.columns]
+            _print_table(names, [[row.get(name) for name in names] for row in result.rows])
+            if result.truncated:
+                print(f"\n(truncated at {query.limit} rows)")
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_chart(args: argparse.Namespace) -> int:
+    from ..kernel.chart_render import render_chart
+    from ..kernel.spec import ChartSpec, ChartType, Encoding
+
+    try:
+        chart_type = ChartType(args.type)
+    except ValueError:
+        return _fail(ValueError(f"Unknown chart type {args.type!r}; choose one of: "
+                               + ", ".join(item.value for item in ChartType)))
+    try:
+        with _open(args) as project:
+            table = _prepared_table(project, args)
+            if args.x not in table.schema:
+                raise ValueError(f"Unknown x column {args.x!r}.")
+            if args.y and args.y not in table.schema:
+                raise ValueError(f"Unknown y column {args.y!r}.")
+            if args.y:
+                sql = (
+                    f"SELECT {q(args.x)} AS x, SUM(TRY_CAST({q(args.y)} AS DOUBLE)) AS y "
+                    f"FROM ({table.sql}) AS _src GROUP BY 1 ORDER BY 2 DESC NULLS LAST "
+                    f"LIMIT {int(args.limit)}"
+                )
+            else:
+                sql = (
+                    f"SELECT {q(args.x)} AS x, COUNT(*) AS y "
+                    f"FROM ({table.sql}) AS _src GROUP BY 1 ORDER BY 2 DESC NULLS LAST "
+                    f"LIMIT {int(args.limit)}"
+                )
+            raw = project.engine.query(sql)
+            records: list[dict[str, Any]] = [
+                {"category": _cell(row[0]), "value": float(row[1] or 0.0)} for row in raw
+            ]
+            spec = ChartSpec(
+                chart_type=chart_type,
+                title=args.title or f"{args.y or 'rows'} by {args.x}",
+                encoding=Encoding(x="category", y="value"),
+                data=tuple(records),
+            )
+            svg = render_chart(spec, width=args.width, height=args.height)
+            if args.output:
+                path = Path(args.output)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(svg, encoding="utf-8", newline="\n")
+                if args.json:
+                    _print_json({"destination": str(path), "rows": len(records)})
+                else:
+                    print(f"Wrote {len(records)}-row chart to {path}")
+            elif args.json:
+                _print_json({"svg": svg, "rows": len(records)})
+            else:
+                print(svg)
+        return 0
+    except _ERRORS as exc:
+        return _fail(exc)
+
+
+def _cmd_formats(args: argparse.Namespace) -> int:
+    from ..formats import FormatRule, load_formats, save_formats
+
+    try:
+        with _open(args) as project:
+            if args.clear:
+                rules = save_formats(project, args.dataset, [])
+                print(f"Cleared conditional formatting for {args.dataset!r}.")
+                return 0
+            if args.set:
+                raw = _read_json(args.set)
+                if isinstance(raw, dict):
+                    raw = raw.get("rules", [])
+                if not isinstance(raw, list):
+                    raise ValueError("Format rules must be a JSON list or {rules: [...]}.")
+                rules = save_formats(
+                    project, args.dataset, [FormatRule.from_dict(item) for item in raw]
+                )
+                if args.json:
+                    _print_json([rule.to_dict() for rule in rules])
+                else:
+                    print(f"Saved {len(rules)} rule(s) for {args.dataset!r}.")
+                return 0
+            rules = load_formats(project, args.dataset)
+            if args.json:
+                _print_json([rule.to_dict() for rule in rules])
+                return 0
+            if not rules:
+                print(f"No conditional-formatting rules for {args.dataset!r}.")
+                return 0
+            _print_table(
+                ("column", "kind", "op", "value", "value2", "color"),
+                [
+                    (rule.column, rule.kind, rule.op, rule.value, rule.value2, rule.color)
+                    for rule in rules
+                ],
+            )
+        return 0
     except _ERRORS as exc:
         return _fail(exc)
 
@@ -1874,6 +2036,63 @@ def build_parser() -> argparse.ArgumentParser:
     )
     formula_check.add_argument("--json", action="store_true", help="Emit JSON.")
     formula_check.set_defaults(handler=_cmd_formula_check)
+
+    pivot = subparsers.add_parser(
+        "pivot", help="Exploratory pivot: rows, one pivot column, several values."
+    )
+    pivot.add_argument("project", help="Project directory.")
+    pivot.add_argument("--rows", help="Comma-separated row fields.")
+    pivot.add_argument("--columns", help="Pivot column whose values become headers.")
+    pivot.add_argument(
+        "--values",
+        required=True,
+        help="Aggregations as column:function, e.g. amount:sum,units:mean (or *:count).",
+    )
+    pivot.add_argument("--dataset", help="Override the dataset.")
+    pivot.add_argument(
+        "--raw", action="store_true", help="Pivot the raw dataset instead of the pipeline output."
+    )
+    pivot.add_argument("--limit", type=int, help="Maximum output rows.")
+    pivot.add_argument("--json", action="store_true", help="Emit JSON.")
+    pivot.set_defaults(handler=_cmd_pivot)
+
+    chart = subparsers.add_parser(
+        "chart", help="Render a kernel SVG chart for one or two columns."
+    )
+    chart.add_argument("project", help="Project directory.")
+    chart.add_argument("--x", required=True, help="Category (x) column.")
+    chart.add_argument(
+        "--y", help="Numeric value column; omit to count rows per category."
+    )
+    chart.add_argument(
+        "--type",
+        default="column",
+        help="Chart type (column, bar, line, pie, donut, area, ...).",
+    )
+    chart.add_argument("--title", help="Chart title.")
+    chart.add_argument("--output", help="Write the SVG here instead of printing it.")
+    chart.add_argument("--width", type=int, default=800, help="SVG width in pixels.")
+    chart.add_argument("--height", type=int, default=480, help="SVG height in pixels.")
+    chart.add_argument("--limit", type=int, default=30, help="Maximum categories.")
+    chart.add_argument("--dataset", help="Override the dataset.")
+    chart.add_argument(
+        "--raw", action="store_true", help="Use the raw dataset instead of the pipeline output."
+    )
+    chart.add_argument("--json", action="store_true", help="Emit JSON.")
+    chart.set_defaults(handler=_cmd_chart)
+
+    formats = subparsers.add_parser(
+        "formats", help="Show, set or clear conditional formatting for a dataset."
+    )
+    formats.add_argument("project", help="Project directory.")
+    formats.add_argument("dataset", help="Dataset id.")
+    formats.add_argument(
+        "--set",
+        help="Replace rules with this JSON (list or {rules: [...]}), @file or -.",
+    )
+    formats.add_argument("--clear", action="store_true", help="Remove all rules.")
+    formats.add_argument("--json", action="store_true", help="Emit JSON.")
+    formats.set_defaults(handler=_cmd_formats)
 
     report = subparsers.add_parser(
         "report", help="Run an analysis and export a self-contained HTML report."

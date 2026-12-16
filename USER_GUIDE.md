@@ -68,7 +68,7 @@ Dashboards worth knowing about:
 
 Terminal equivalents live under `data-studio` (see `README.md`): `model-derive`,
 `model-set`, `date-table`, `dashboard-save`, `dashboard-render`, `dashboard-report`,
-`script`, `pivot` (via the API), `refresh --due`, `experiment-run`, `experiments`,
+`script`, `pivot`, `chart`, `formats`, `refresh --due`, `experiment-run`, `experiments`,
 `experiment-show`, `experiment-card`, `experiment-monitor`, `experiment-remove`,
 `plugins`, `publish`, `bundle-verify`, `bundle-import`.
 
