@@ -20,7 +20,7 @@ python -m data_studio.ui
 |---|---|
 | Start | Open your file (CSV / Excel / JSON / Parquet), or try the built-in sample |
 | Data | See and search your data. Click any cell to fix it (undoable). Amber = missing. Excel files use the **Tab** picker to switch worksheets |
-| Prepare | Quick clean (fill gaps, dedupe, trim, text-to-numbers) plus **All steps**: filter, cast, rename, calculate, pivot, dates, and join/union with another open tab |
+| Prepare | Quick clean (fill gaps, dedupe, trim, text-to-numbers) plus **All steps**: filter, cast, rename, calculate, pivot, dates, and join/union/intersect/except with another open tab |
 | Insights | 20 built-in analyses (including Kaplan-Meier survival, survey-weighted estimates and a linear mixed model) with sensible column choices already filled in, **Run quick profile** for several at once, and a chart builder (bar/line/scatter/histogram → PNG) |
 | Share | Save CSV / Excel / Parquet copies (Excel keeps every tab), or copy a summary |
 
