@@ -254,7 +254,7 @@ Every analysis returns the same typed envelope:
 }
 ```
 
-The 18 built-in analyses:
+The 19 built-in analyses:
 
 | Analysis | Required parameters | Optional parameters |
 |---|---|---|
@@ -276,6 +276,7 @@ The 18 built-in analyses:
 | `trend_test` | `time`, `value` | `alpha` |
 | `arima_forecast` | `time`, `value` | `p`, `d`, `q`, `horizon`, `backtest`, `trend`, `confidence` |
 | `kaplan_meier` | `duration`, `event` | `group`, `confidence` (0.95) |
+| `survey_estimates` | `value`, `weights` | `strata`, `confidence` (0.95) |
 
 Batch request and response:
 

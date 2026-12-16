@@ -272,6 +272,12 @@ def _column_suggestion(
             profile.numeric,
             exclude=chosen,
         )
+    if param_name == "weights":
+        return profile.first(profile.measures, profile.numeric, exclude=chosen)
+    if param_name == "strata":
+        return profile.first(
+            profile.categoricals, profile.binaries, exclude=chosen
+        )
     if param_name == "other":
         return profile.first(profile.measures, profile.numeric, exclude=chosen)
     if analysis_name in _TEXT_STEPS:

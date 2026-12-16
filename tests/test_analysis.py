@@ -239,7 +239,7 @@ def test_registry_catalog_and_validation() -> None:
     assert by_name["arima_forecast"]["category"] == "forecasting"
     assert {"name", "title", "category", "description", "params"} <= set(catalog[0])
 
-    assert len(DEFAULT_ANALYSIS_REGISTRY) == 18
+    assert len(DEFAULT_ANALYSIS_REGISTRY) == 19
     assert "value_counts" in DEFAULT_ANALYSIS_REGISTRY
     with pytest.raises(AnalysisError, match="Unknown analysis"):
         DEFAULT_ANALYSIS_REGISTRY.get("missing")

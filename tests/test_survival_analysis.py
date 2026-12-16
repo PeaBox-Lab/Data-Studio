@@ -214,4 +214,4 @@ def test_kaplan_meier_registered() -> None:
     assert definition.category == "survival"
     param_names = [param.name for param in definition.params]
     assert param_names == ["duration", "event", "group", "confidence"]
-    assert len(DEFAULT_ANALYSIS_REGISTRY) == 18
+    assert len(DEFAULT_ANALYSIS_REGISTRY) == 19
