@@ -1,0 +1,9 @@
+{
+  "name": "data-studio-smoke",
+  "private": true,
+  "type": "module",
+  "description": "Headless-browser smoke test for the Data Studio workspace (see web_smoke.mjs).",
+  "devDependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}

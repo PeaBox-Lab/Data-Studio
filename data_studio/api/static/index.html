@@ -5463,7 +5463,7 @@ function bindEvents() {
       }
       document.getElementById("datasetFile").value = "";
       document.getElementById("datasetId").value = "";
-      refreshSheetPicker();
+      await refreshSheetPicker();
       await refreshDatasets();
       await refreshSaved({ quiet: true });
       await refreshModel({ quiet: true });
