@@ -20,7 +20,7 @@ python -m data_studio.ui
 |---|---|
 | Start | Open your file (CSV / Excel / JSON / Parquet), or try the built-in sample |
 | Data | See and search your data. Click any cell to fix it (undoable). Amber = missing. Excel files use the **Tab** picker to switch worksheets |
-| Prepare | Quick clean (fill gaps, dedupe, trim, text-to-numbers) plus **All steps**: filter, cast, rename, calculate, pivot, dates… |
+| Prepare | Quick clean (fill gaps, dedupe, trim, text-to-numbers) plus **All steps**: filter, cast, rename, calculate, pivot, dates, and join/union with another open tab |
 | Insights | 20 built-in analyses (including Kaplan-Meier survival, survey-weighted estimates and a linear mixed model) with sensible column choices already filled in, **Run quick profile** for several at once, and a chart builder (bar/line/scatter/histogram → PNG) |
 | Share | Save CSV / Excel / Parquet copies (Excel keeps every tab), or copy a summary |
 
@@ -49,7 +49,7 @@ When the API is reachable beyond your machine, protect it:
 `/health` stays open, and the workspace prompts for the token once and remembers it.
 
 Open it, then work from the sidebar: **Data** (import, clean, join, filter), **Prepare**
-(pipeline steps with undo), **Analyze** (17 typed analyses), **Dashboards** and **Saved**.
+(pipeline steps with undo), **Analyze** (20 typed analyses), **Dashboards** and **Saved**.
 
 Dashboards worth knowing about:
 
