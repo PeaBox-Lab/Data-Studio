@@ -69,7 +69,7 @@ Note: These are already wired into the Analyze screen. Future releases can add p
 - Sample: sample, limit
 
 - Join: join, union, intersect, except (the second table is another open tab in the desktop app).
-- Insights → Dashboards: open a project folder, pick one of its dashboards, change slicers and what-if parameters, refresh, and read every KPI/table/chart tile.
+- Insights → Dashboards: open a project folder, pick one of its dashboards, change slicers and what-if parameters, apply a saved bookmark, refresh, read every KPI/table/chart tile, and save the view as an HTML report.
 
 ## Phase 0.5 — Reports (done)
 

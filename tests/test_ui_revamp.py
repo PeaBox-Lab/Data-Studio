@@ -407,11 +407,14 @@ def test_apply_join_step_end_to_end(window, app: QApplication) -> None:
     assert "label" not in window.current_frame().columns
 
 
-def test_dashboard_panel_renders_slicers_and_parameters(tmp_path, app: QApplication) -> None:
-    from PySide6.QtWidgets import QListWidget
+def test_dashboard_panel_renders_slicers_and_parameters(
+    tmp_path, app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QListWidget
 
     from data_studio.dashboard import (
         Dashboard,
+        DashboardBookmark,
         DashboardParameter,
         DashboardSlicer,
         DashboardStore,
@@ -451,6 +454,9 @@ def test_dashboard_panel_renders_slicers_and_parameters(tmp_path, app: QApplicat
                 ),
             ),
             slicers=(DashboardSlicer("region", "region"),),
+            bookmarks=(
+                DashboardBookmark("south", "South only", {"region": ("South",)}),
+            ),
             parameters=(
                 DashboardParameter(
                     "min_amount",
@@ -493,6 +499,28 @@ def test_dashboard_panel_renders_slicers_and_parameters(tmp_path, app: QApplicat
         ("region", ("North",))
     ]
     assert panel.last_view.parameters == {"min_amount": 42.0}
+
+    # A bookmark restores a saved selection and re-renders.
+    assert panel.bookmark_combo is not None
+    assert panel.bookmark_button is not None
+    panel.bookmark_combo.setCurrentIndex(panel.bookmark_combo.findData("south"))
+    panel.bookmark_button.click()
+    assert panel.last_view is not None
+    assert [(item.field, tuple(item.value)) for item in panel.last_view.filters] == [
+        ("region", ("South",))
+    ]
+
+    # The rendered view can be saved as a standalone HTML report.
+    report = tmp_path / "dashboard.html"
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *args, **kwargs: (str(report), "HTML (*.html)")),
+    )
+    assert panel.report_button.isEnabled()
+    panel._save_report()
+    assert report.is_file()
+    assert "Sales dashboard" in report.read_text(encoding="utf-8")
 
 
 def test_trim_text_suggestion_prefers_text_columns(window) -> None:

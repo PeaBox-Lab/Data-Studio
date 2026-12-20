@@ -46,6 +46,7 @@ from ..dashboard import (
     DashboardSlicer,
     DashboardStore,
     DashboardView,
+    write_dashboard_report,
 )
 from ..project.store import Project
 from ..semantic import SemanticEngine, SemanticModelStore, SemanticResult
@@ -163,7 +164,10 @@ class DashboardPanel(QWidget):
         self._dashboard_id: str | None = None
         self.slicer_widgets: dict[str, QWidget] = {}
         self.parameter_widgets: dict[str, tuple[str, QWidget]] = {}
+        self.bookmark_combo: QComboBox | None = None
+        self.bookmark_button: QPushButton | None = None
         self.last_view: DashboardView | None = None
+        self._filters_built_for: str | None = None
         self._build()
 
     # -- construction ------------------------------------------------------
@@ -195,6 +199,11 @@ class DashboardPanel(QWidget):
         self.refresh_button.setEnabled(False)
         self.refresh_button.clicked.connect(self.refresh)
         picker.addWidget(self.refresh_button)
+        self.report_button = QPushButton("Save report…")
+        self.report_button.setToolTip("Write the rendered dashboard to a standalone HTML file")
+        self.report_button.setEnabled(False)
+        self.report_button.clicked.connect(self._save_report)
+        picker.addWidget(self.report_button)
         layout.addLayout(picker)
 
         self.filters_box = QGroupBox("Filters and parameters")
@@ -258,6 +267,9 @@ class DashboardPanel(QWidget):
     def _slicer_widgets_reset(self) -> None:
         self.slicer_widgets = {}
         self.parameter_widgets = {}
+        self.bookmark_combo = None
+        self.bookmark_button = None
+        self._filters_built_for = None
 
     def _on_dashboard_changed(self) -> None:
         self._slicer_widgets_reset()
@@ -278,6 +290,27 @@ class DashboardPanel(QWidget):
         if self._folder is None or self._dashboard_id is None:
             return
         self._render(self._collect_selections(), self._collect_parameters())
+
+    def _save_report(self) -> None:
+        """Write the current view as a standalone HTML report."""
+
+        if self.last_view is None:
+            return
+        dashboard = self.last_view.dashboard
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save dashboard report",
+            f"dashboard-{dashboard.id}.html",
+            "HTML (*.html)",
+        )
+        if not path:
+            return
+        try:
+            written = write_dashboard_report(self.last_view, path, title=dashboard.title)
+        except Exception as exc:  # shown inline
+            self._failed(str(exc))
+            return
+        self.status_label.setText(f"Saved report to {written}.")
 
     def _render(
         self,
@@ -314,10 +347,12 @@ class DashboardPanel(QWidget):
 
     def _show(self, outcome: DashboardRender) -> None:
         self.last_view = outcome.view
-        if not self.slicer_widgets and not self.parameter_widgets:
+        if self._filters_built_for != outcome.view.dashboard.id:
             self._build_filters(outcome.view.dashboard, outcome.slicer_values)
+            self._filters_built_for = outcome.view.dashboard.id
         self._show_tiles(outcome.view)
         self.refresh_button.setEnabled(True)
+        self.report_button.setEnabled(True)
         count = len(outcome.view.tiles)
         self.status_label.setText(
             f"{count} tile{'s' if count != 1 else ''} rendered at "
@@ -348,7 +383,55 @@ class DashboardPanel(QWidget):
             self.parameter_widgets[parameter.name] = (kind, widget)
             self.filters_form.addRow(parameter.title or parameter.name, widget)
 
-        self.filters_box.setVisible(bool(self.slicer_widgets or self.parameter_widgets))
+        if dashboard.bookmarks:
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            self.bookmark_combo = QComboBox()
+            for bookmark in dashboard.bookmarks:
+                self.bookmark_combo.addItem(bookmark.title, bookmark.id)
+            self.bookmark_button = QPushButton("Apply")
+            self.bookmark_button.setToolTip("Restore this saved selection")
+            self.bookmark_button.clicked.connect(self._apply_bookmark)
+            row_layout.addWidget(self.bookmark_combo, 1)
+            row_layout.addWidget(self.bookmark_button)
+            self.filters_form.addRow("Bookmark", row)
+
+        self.filters_box.setVisible(
+            bool(self.slicer_widgets or self.parameter_widgets or dashboard.bookmarks)
+        )
+
+    def _apply_bookmark(self) -> None:
+        """Restore a saved slicer selection, then re-render."""
+
+        if self.last_view is None or self.bookmark_combo is None:
+            return
+        bookmark_id = self.bookmark_combo.currentData()
+        bookmark = next(
+            (
+                item
+                for item in self.last_view.dashboard.bookmarks
+                if item.id == bookmark_id
+            ),
+            None,
+        )
+        if bookmark is None:
+            return
+        for slicer_id, values in bookmark.selections.items():
+            widget = self.slicer_widgets.get(slicer_id)
+            if widget is None:
+                continue
+            wanted = [str(value) for value in values]
+            if isinstance(widget, QListWidget):
+                for index in range(widget.count()):
+                    item = widget.item(index)
+                    item.setSelected(str(item.text()) in wanted)
+            elif isinstance(widget, QComboBox):
+                index = widget.findData(values[0]) if values else 0
+                if index < 0 and values:
+                    index = widget.findText(str(values[0]))
+                widget.setCurrentIndex(index if index >= 0 else 0)
+        self.refresh()
 
     def _slicer_widget(
         self, slicer: DashboardSlicer, values: Sequence[Any]
